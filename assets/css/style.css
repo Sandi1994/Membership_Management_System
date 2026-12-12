@@ -74,6 +74,22 @@ body {
     margin-left: 3px;
 }
 
+.required-marker {
+    color: #a9434e;
+    font-weight: 800;
+    margin-left: 3px;
+}
+
+.form-requirements-note {
+    margin-bottom: 18px;
+    padding: 10px 13px;
+    border-left: 3px solid #c89b36;
+    border-radius: 7px;
+    color: #59677b;
+    background: #f6f2e8;
+    font-size: 13px;
+}
+
 .custom-input {
     border: 1px solid #e4e9e3;
     border-radius: 12px;
@@ -894,3 +910,160 @@ html {
     box-shadow: 0 5px 12px rgba(185, 45, 59, 0.25);
 }
 
+.module-icon i {
+    font-size: 22px;
+    color: #087f78;
+}
+
+.side-link i {
+    font-size: 18px;
+}
+
+
+
+/* ================================================
+   COMMON MEMBERSHIP SYSTEM FORM STYLES
+   Shared by profile forms and other system forms.
+   Add class="profile-form" to the form element.
+================================================ */
+
+.profile-form {
+    background: linear-gradient(135deg, #e6f0df, #dcefe2, #c7dfa2);
+    padding: 32px;
+    border: 1px solid #c5ddc5;
+    border-radius: 20px;
+    box-shadow: 0 8px 22px rgba(52, 75, 60, 0.08);
+}
+
+.profile-form .form-label {
+    color: #344b3c;
+    font-size: 13px;
+    font-weight: 750;
+    margin-bottom: 10px;
+}
+
+.profile-form .form-control {
+    min-height: 52px;
+    background: #fffef8;
+    color: #344b3c;
+    border: 1px solid #b9d3bc;
+    border-radius: 10px;
+    padding: 12px 15px;
+    font-size: 14px;
+    box-shadow: none;
+    transition: all 0.25s ease;
+}
+
+.profile-form .form-control:hover {
+    border-color: #087f78;
+    background: #ffffff;
+}
+
+.profile-form .form-control:focus {
+    border-color: #087f78;
+    background: #ffffff;
+    box-shadow: 0 0 0 4px rgba(8, 127, 120, 0.13);
+}
+
+.profile-form .input-group-text {
+    background: #087f78;
+    color: #ffffff;
+    border: 1px solid #087f78;
+    min-width: 50px;
+    justify-content: center;
+    border-radius: 10px 0 0 10px;
+}
+
+.profile-form .input-group .form-control {
+    border-radius: 0 10px 10px 0;
+}
+
+.profile-form .readonly-field {
+    background: #dcefe2 !important;
+    color: #526b59 !important;
+    border-color: #b9d3bc !important;
+    cursor: not-allowed;
+}
+
+.profile-form .form-control::placeholder {
+    color: #9aaa9b;
+}
+
+/* Common action buttons */
+.save-button {
+    background: linear-gradient(135deg, #087f78, #344b3c);
+    color: #ffffff;
+    border: none;
+    border-radius: 11px;
+    padding: 13px 26px;
+    font-size: 13px;
+    font-weight: 750;
+    box-shadow: 0 5px 14px rgba(8, 127, 120, 0.18);
+    transition: all 0.25s ease;
+}
+
+.save-button:hover {
+    background: #075d57;
+    color: #ffffff;
+    transform: translateY(-2px);
+}
+
+.cancel-button {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    background: #fffef8;
+    color: #344b3c;
+    border: 1px solid #b9d3bc;
+    border-radius: 11px;
+    padding: 13px 24px;
+    font-size: 13px;
+    font-weight: 700;
+    text-decoration: none;
+    transition: all 0.25s ease;
+}
+
+.cancel-button:hover {
+    background: #dcefe2;
+    color: #087f78;
+    border-color: #087f78;
+}
+
+/* Shared navy and warm-neutral accents for the public and sign-in pages. */
+.login-section .custom-input:focus-within { border-color: #7186b5; box-shadow: 0 0 0 3px rgba(83, 104, 159, .15); }
+.login-section .login-btn { background: #344b78; }
+.login-section .login-btn:hover { background: #293b63; box-shadow: 0 6px 15px rgba(52, 75, 120, .2); }
+.login-section .form-check-input:checked { background-color: #53689f; border-color: #53689f; }
+.welcome-section { background: radial-gradient(circle at 90% 10%, rgba(255,255,255,.6), transparent 32%), linear-gradient(140deg, #e5eaf3 0%, #cdd7e8 52%, #f2e7d0 100%); }
+.welcome-section .brand-logo, .welcome-section .welcome-message h1 { color: #293958; }
+.welcome-section .brand-icon { color: #53689f; }
+.welcome-section .brand-highlight, .welcome-section .welcome-message h1 span, .welcome-section .bottom-dot { color: #a47c35; }
+.welcome-section .welcome-tag { color: #455b88; }
+.welcome-section .welcome-message p, .welcome-section .welcome-features div, .welcome-section .welcome-bottom { color: #52627b; }
+.welcome-section .welcome-features i { color: #53689f; }
+.home-navbar { background: #fffefa; }
+.home-navbar .navbar-brand, .home-navbar .nav-link { color: #293958; }
+.home-navbar .nav-link:hover, .home-navbar .nav-link.active { color: #53689f; }
+.btn-home-primary { background: #344b78; border-color: #344b78; }
+.btn-home-primary:hover { background: #293b63; border-color: #293b63; }
+.btn-home-outline { color: #344b78; border-color: #8292b5; }
+.btn-home-outline:hover { background: #e9edf6; color: #293b63; }
+.hero-section { background: linear-gradient(120deg, #e5eaf3, #f3ead6); }
+.hero-label, .section-label { color: #455b88; }
+.hero-title { color: #293958; }
+.hero-title span { color: #647cae; }
+.hero-description, .hero-note { color: #59677d; }
+.hero-icon { background: #e9edf6; color: #344b78; }
+
+@media (max-width: 576px) {
+    .profile-form {
+        padding: 20px;
+    }
+
+    .save-button,
+    .cancel-button {
+        width: 100%;
+        text-align: center;
+        justify-content: center;
+    }
+}

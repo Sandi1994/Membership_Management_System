@@ -1,1 +1,62 @@
+# Membership Management System
 
+## Run with Oracle MySQL and XAMPP Apache
+
+Copy the updated PHP files and assets into your existing project folder. Continue with the database already configured in **config/config.php**.
+
+## Start in XAMPP
+
+1. Extract the **membership_management** folder into **C:/xampp/htdocs**. Start **Apache** in XAMPP and start the installed **Oracle MySQL Server 8.0+** Windows service. Leave XAMPP's database module stopped.
+2. In [phpMyAdmin](http://localhost/phpmyadmin/) connected to Oracle MySQL, create a new empty database named **membership_management** and select it. Import **db/membership_management.sql**. If that name is already in use, create **membership_management_demo** and change the default database name in **config/config.php**. If your MySQL account uses a password, set **MEMBERSHIP_DB_USER** and **MEMBERSHIP_DB_PASSWORD** for Apache, or update those defaults in **config/config.php**.
+3. Open the [home page](http://localhost/membership_management/). Use **Register** to create an applicant account. The registration file is **auth/register.php**.
+4. Open [first manager setup](http://localhost/membership_management/admin/setup.php) on the XAMPP computer. Create a manager with a different email address. From the manager dashboard, go to **User accounts → Create user account** and select **Membership Staff** for the staff account.
+
+For a database from the previous project package, back it up and run **db/upgrade_delete_operations.sql** once in phpMyAdmin before using this update. Do not run that migration after importing the fresh **membership_management.sql** file.
+
+### Delete permissions
+
+Every application table has an `is_deleted` flag, and existing rows default to `0` (not deleted). Delete actions keep rows in MySQL and mark them deleted; pages with a Restore action can reactivate them. Membership Staff and Managers can soft-delete eligible accounts. Only a Manager can permanently delete an account, and only after it has first been soft-deleted. Permanent deletion can still be blocked by related records. Membership tiers, email templates, audit entries, and replaced application evidence use soft deletion; they have no permanent-delete action.
+
+Use your email or generated user number to sign in. Use separate browser profiles or sign out between the applicant, staff, and manager steps. This project requires Oracle MySQL Server 8.0+, PHP 8.2+, Apache, local Bootstrap, HTML, CSS, and vanilla JavaScript. PHP connects to MySQL using the built-in mysqli extension. phpMyAdmin is used for import and inspection.
+
+## Find each module
+
+| Folder | Start here | Actions |
+| --- | --- | --- |
+| `auth/` | `register.php` and `login.php` | Register and sign in |
+| `user/` | `user_find.php` | Create, search, view, edit, soft-delete, restore, and manager-only permanently delete accounts |
+| `membership_tier/` | `category_list.php` | Browse tiers and fees. Managers can also create, view, edit, soft-delete, and restore entries |
+| `membership_application/` | `application.php` or `review.php` | Submit, view, edit pending applications, withdraw, check evidence, approve, or reject |
+| `memberships/` | `membership_view.php` or `membership_list.php` | Create a membership by verifying an approved application’s payment, view the record, edit member details, and cancel |
+| `subscription/` | `subscription_list.php` | Create renewal requests, view periods, change pending request notes, and withdraw requests. Upgrades and reactivations start with an application |
+| `payments/` | `payment_list.php` | Record, view, edit, or withdraw unverified payments. Staff verify payments and issue PDF documents |
+| `email__templates/` | `template_list.php` and `reminders.php` | Create, read, edit, soft-delete, or restore templates, run the reminder batch, and view delivery status |
+| `audit_logs/` | `audit_list.php` | Read automatic events, create or edit manager notes, and soft-delete or restore entries |
+| `admin/` | `settings.php` and `reports.php` | Update the reminder schedule, grace period, and account roles. View membership counts, verified collections, and export CSV |
+
+### Try the full workflow
+
+1. Register as an applicant. Open **My applications** and pick **Affiliate**, the related-to-finance background, and no formal qualification. Enter the remaining details and submit.
+2. Sign in as staff and complete the check in **Applications**. Sign in as the manager and approve that checked application.
+3. Sign in as the applicant and open **My payments**. Submit a Cash payment record with a sample reference. Choose Payment slip or Voucher to demonstrate uploading evidence.
+4. Sign in as staff and verify the payment. The applicant now has a membership number, an active subscription, a PDF receipt, and a PDF certificate. Open **My membership** to request renewal, upgrade, or cancellation.
+5. Use **Reports** and **Audit log** from the manager dashboard to review the test records.
+
+The included fees and eligibility thresholds are examples. Edit them under **Membership tiers**. The joining fee applies to a first membership. Renewal uses the tier’s renewal fee. A blank upgrade fee uses the difference between tier fees, and the upgrade keeps the existing expiry date. Withdrawals, cancellations, and archiving preserve payment and membership history. The print view supports PDF text outside the built-in PDF font.
+
+### Run the reminder batch
+
+As a manager or staff member, choose **Run batch now** on the dashboard or under **Operations → Renewal reminders**. The batch queues reminders 30, 7, and 1 day before expiry by default. Once PHP mail is configured, it also processes up to 250 queued or failed emails per run. This may include notices for applications and payments. Configure PHP mail delivery in XAMPP’s `php.ini`, set `MEMBERSHIP_MAIL_FROM` for Apache to enable sending from the portal. For command-line or scheduled delivery, set it for the account that runs the job and use:
+
+```powershell
+& 'C:\xampp\php\php.exe' -c 'C:\xampp\php\php.ini' email__templates/send_reminders.php
+```
+
+For a daily run, use Windows Task Scheduler with the absolute script path. Membership status is calculated from dates when pages load. The **Renewal reminders** page shows which messages are queued, sent or failed.
+
+For a database created from the exact original schema-only SQL, `db/upgrade_from_original.sql` applies the changes after a backup. For a database you have already customized, use a new database for this copy and compare the existing tables before transferring your data.
+
+
+## Checked locally
+
+The auth pages pass PHP syntax checks with PHP 8.2.12. Oracle MySQL 8.0+ integration must be verified using the target MySQL Server instance before the project is considered fully tested. Live email delivery requires your mail relay.

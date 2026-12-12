@@ -1,527 +1,51 @@
-
 <?php
-if (session_status() === PHP_SESSION_NONE) {
-    session_start();
-}
 
+session_start();
 require_once __DIR__ . '/../config/config.php';
+require_once __DIR__ . '/../includes/workspace.php';
+require_once __DIR__ . '/../includes/membership.php';
 
-mysqli_report(MYSQLI_REPORT_ERROR | MYSQLI_REPORT_STRICT);
-
-if (empty($_SESSION['csrf_token'])) {
-    $_SESSION['csrf_token'] = bin2hex(random_bytes(32));
-}
-
+form_token();
 $error = '';
-$f_name = '';
-$l_name = '';
-$email = '';
-$registrationSuccess = false;
-$registrationUserNo = '';
-
+$f_name = field($_POST, 'f_name');
+$l_name = field($_POST, 'l_name');
+$email = field($_POST, 'email');
 if ($_SERVER['REQUEST_METHOD'] === 'POST') {
-
-    $postedToken = isset($_POST['csrf_token'])
-        ? (string)$_POST['csrf_token'] : '';
-
-    $sessionToken = isset($_SESSION['csrf_token'])
-        ? (string)$_SESSION['csrf_token'] : '';
-
-    if (
-        $postedToken === '' ||
-        $sessionToken === '' ||
-        !hash_equals($sessionToken, $postedToken)
-    ) {
-        $error = 'Invalid request. Please refresh the page and try again.';
-
-    } else {
-
-        $f_name = isset($_POST['f_name'])
-            ? trim($_POST['f_name']) : '';
-
-        $l_name = isset($_POST['l_name'])
-            ? trim($_POST['l_name']) : '';
-
-        $email = isset($_POST['email'])
-            ? trim($_POST['email']) : '';
-
-        $password = isset($_POST['password'])
-            ? $_POST['password'] : '';
-
-        $confirm_password = isset($_POST['confirm_password'])
-            ? $_POST['confirm_password'] : '';
-
-        if (
-            $f_name === '' ||
-            $l_name === '' ||
-            $email === '' ||
-            $password === '' ||
-            $confirm_password === ''
-        ) {
-            $error = 'Please complete all required fields.';
-
-        } elseif (!filter_var($email, FILTER_VALIDATE_EMAIL)) {
-
-            $error = 'Please enter a valid email address.';
-
-        } elseif (
-            strlen($password) < 8 ||
-            !preg_match('/[A-Z]/', $password) ||
-            !preg_match('/[a-z]/', $password) ||
-            !preg_match('/[0-9]/', $password) ||
-            !preg_match('/[^A-Za-z0-9]/', $password)
-        ) {
-            $error = 'Please choose a password that meets all the listed requirements.';
-
-        } elseif ($password !== $confirm_password) {
-
-            $error = 'Passwords do not match.';
-
-        } else {
-
-            $transactionStarted = false;
-
-            $roleStmt = null;
-            $checkStmt = null;
-            $insertStmt = null;
-            $numberStmt = null;
-            $verifyStmt = null;
-            $columnStmt = null;
-
-            try {
-
-                /*
-                 * 1. Find the Non-member role.
-                 * Do not hardcode the role ID.
-                 */
-
-                $roleSql = "
-                    SELECT role_id
-                    FROM user_role
-                    WHERE LOWER(
-                        REPLACE(
-                            REPLACE(role_name, ' ', ''),
-                            '-',
-                            ''
-                        )
-                    ) = 'nonmember'
-                    LIMIT 1
-                ";
-
-                $roleStmt = $conn->prepare($roleSql);
-                $roleStmt->execute();
-
-                $roleStmt->bind_result($roleIdFromDb);
-
-                $roleFound = $roleStmt->fetch();
-
-                $roleStmt->close();
-                $roleStmt = null;
-
-                if (!$roleFound) {
-                    throw new Exception(
-                        'Non-member role was not found in user_role.'
-                    );
-                }
-
-                $nonMemberRoleId = (int)$roleIdFromDb;
-
-
-                /*
-                 * 2. Check whether the email already exists.
-                 */
-
-                $checkStmt = $conn->prepare(
-                    "SELECT user_id
-                     FROM users
-                     WHERE email = ?
-                     LIMIT 1"
-                );
-
-                $checkStmt->bind_param('s', $email);
-                $checkStmt->execute();
-                $checkStmt->store_result();
-
-                $emailExists = ($checkStmt->num_rows > 0);
-
-                $checkStmt->close();
-                $checkStmt = null;
-
-                if ($emailExists) {
-
-                    $error = 'This email address is already registered.';
-
-                } else {
-
-                    /*
-                     * 3. Hash the password.
-                     */
-
-                    $passwordHash = password_hash(
-                        $password,
-                        PASSWORD_DEFAULT
-                    );
-
-                    if ($passwordHash === false) {
-                        throw new Exception(
-                            'Password hashing failed.'
-                        );
-                    }
-
-
-                    /*
-                     * 4. Start database transaction.
-                     */
-
-                    $conn->begin_transaction();
-                    $transactionStarted = true;
-
-
-                    /*
-                     * 5. Check the actual user_no column structure.
-                     */
-
-                    $columnStmt = $conn->prepare(
-                        "SELECT
-                            IS_NULLABLE,
-                            COLUMN_DEFAULT,
-                            EXTRA
-                         FROM INFORMATION_SCHEMA.COLUMNS
-                         WHERE TABLE_SCHEMA = DATABASE()
-                           AND TABLE_NAME = 'users'
-                           AND COLUMN_NAME = 'user_no'
-                         LIMIT 1"
-                    );
-
-                    $columnStmt->execute();
-
-                    $columnStmt->bind_result(
-                        $userNoNullable,
-                        $userNoDefault,
-                        $userNoExtra
-                    );
-
-                    $columnExists = $columnStmt->fetch();
-
-                    $columnStmt->close();
-                    $columnStmt = null;
-
-                    if (!$columnExists) {
-                        throw new Exception(
-                            'user_no column was not found.'
-                        );
-                    }
-
-                    $isAutoIncrement = (
-                        stripos(
-                            (string)$userNoExtra,
-                            'auto_increment'
-                        ) !== false
-                    );
-
-                    $hasDefault = ($userNoDefault !== null);
-
-                    $isNullable = (
-                        strtoupper((string)$userNoNullable) === 'YES'
-                    );
-
-
-                    /*
-                     * 6. Insert the new user.
-                     *
-                     * New accounts:
-                     * is_active = 1
-                     * is_deleted = 0
-                     */
-
-                    if ($isAutoIncrement || $hasDefault) {
-
-                        $insertSql = "
-                            INSERT INTO users
-                            (
-                                f_name,
-                                l_name,
-                                email,
-                                password_hash,
-                                is_active,
-                                created_date,
-                                role_id,
-                                is_deleted
-                            )
-                            VALUES (?, ?, ?, ?, 1, NOW(), ?, 0)
-                        ";
-
-                        $insertStmt = $conn->prepare($insertSql);
-
-                        $insertStmt->bind_param(
-                            'ssssi',
-                            $f_name,
-                            $l_name,
-                            $email,
-                            $passwordHash,
-                            $nonMemberRoleId
-                        );
-
-                    } elseif ($isNullable) {
-
-                        $insertSql = "
-                            INSERT INTO users
-                            (
-                                user_no,
-                                f_name,
-                                l_name,
-                                email,
-                                password_hash,
-                                is_active,
-                                created_date,
-                                role_id,
-                                is_deleted
-                            )
-                            VALUES (NULL, ?, ?, ?, ?, 1, NOW(), ?, 0)
-                        ";
-
-                        $insertStmt = $conn->prepare($insertSql);
-
-                        $insertStmt->bind_param(
-                            'ssssi',
-                            $f_name,
-                            $l_name,
-                            $email,
-                            $passwordHash,
-                            $nonMemberRoleId
-                        );
-
-                    } else {
-
-                        /*
-                         * Required user_no with no default.
-                         * Generate a temporary number.
-                         */
-
-                        $maxResult = $conn->query(
-                            "SELECT COALESCE(MAX(user_no), 0) + 1
-                             AS temporary_user_no
-                             FROM users"
-                        );
-
-                        $maxRow = $maxResult->fetch_assoc();
-
-                        $temporaryUserNo = (int)$maxRow['temporary_user_no'];
-
-                        $maxResult->free();
-
-                        $insertSql = "
-                            INSERT INTO users
-                            (
-                                user_no,
-                                f_name,
-                                l_name,
-                                email,
-                                password_hash,
-                                is_active,
-                                created_date,
-                                role_id,
-                                is_deleted
-                            )
-                            VALUES (?, ?, ?, ?, ?, 1, NOW(), ?, 0)
-                        ";
-
-                        $insertStmt = $conn->prepare($insertSql);
-
-                        $insertStmt->bind_param(
-                            'issssi',
-                            $temporaryUserNo,
-                            $f_name,
-                            $l_name,
-                            $email,
-                            $passwordHash,
-                            $nonMemberRoleId
-                        );
-                    }
-
-                    $insertStmt->execute();
-
-                    $newUserId = (int)$conn->insert_id;
-
-                    if ($newUserId < 1) {
-                        throw new Exception(
-                            'MySQL did not return a new user ID.'
-                        );
-                    }
-
-
-                    /*
-                     * 7. Generate user number.
-                     *
-                     * Existing project convention:
-                     * user_no = user_id + 100000
-                     */
-
-                    $newUserNo = $newUserId + 100000;
-
-                    $numberStmt = $conn->prepare(
-                        "UPDATE users
-                         SET user_no = ?
-                         WHERE user_id = ?"
-                    );
-
-                    $numberStmt->bind_param(
-                        'ii',
-                        $newUserNo,
-                        $newUserId
-                    );
-
-                    $numberStmt->execute();
-
-                    $numberStmt->close();
-                    $numberStmt = null;
-
-
-                    /*
-                     * 8. Verify generated user number.
-                     */
-
-                    $verifyStmt = $conn->prepare(
-                        "SELECT user_no
-                         FROM users
-                         WHERE user_id = ?
-                         LIMIT 1"
-                    );
-
-                    $verifyStmt->bind_param('i', $newUserId);
-                    $verifyStmt->execute();
-
-                    $verifyStmt->bind_result($savedUserNo);
-
-                    $numberSaved = $verifyStmt->fetch();
-
-                    $verifyStmt->close();
-                    $verifyStmt = null;
-
-                    if (
-                        !$numberSaved ||
-                        (int)$savedUserNo !== $newUserNo
-                    ) {
-                        throw new Exception(
-                            'Generated user number could not be saved.'
-                        );
-                    }
-
-
-                    /*
-                     * 9. Close insert statement.
-                     */
-
-                    if ($insertStmt) {
-                        $insertStmt->close();
-                        $insertStmt = null;
-                    }
-
-
-                    /*
-                     * 10. Commit registration.
-                     */
-
-                    $conn->commit();
-                    $transactionStarted = false;
-
-
-                    /*
-                     * 11. Automatically log in the new user.
-                     */
-
-                    session_regenerate_id(true);
-
-                    $_SESSION['user_id'] = $newUserId;
-                    $_SESSION['user_no'] = $newUserNo;
-                    $_SESSION['email'] = $email;
-                    $_SESSION['role_id'] = $nonMemberRoleId;
-
-                    $_SESSION['registration_user_no'] = $newUserNo;
-                    $_SESSION['registration_success'] = true;
-
-                    $_SESSION['csrf_token'] = bin2hex(random_bytes(32));
-
-                    header('Location: register.php');
-                    exit();
-                }
-
-            } catch (Throwable $exception) {
-
-                if ($transactionStarted) {
-                    try {
-                        $conn->rollback();
-                    } catch (Throwable $rollbackException) {
-                        error_log(
-                            'Registration rollback error: ' .
-                            $rollbackException->getMessage()
-                        );
-                    }
-                }
-
-                error_log(
-                    'Registration Error: ' .
-                    $exception->getMessage()
-                );
-
-                $error = 'Registration failed. Please try again. Check the PHP error log for the exact cause.';
-            }
-
-
-            /*
-             * Close any remaining statements.
-             * No finally block is required.
-             */
-
-            if ($roleStmt) {
-                $roleStmt->close();
-            }
-
-            if ($checkStmt) {
-                $checkStmt->close();
-            }
-
-            if ($insertStmt) {
-                $insertStmt->close();
-            }
-
-            if ($numberStmt) {
-                $numberStmt->close();
-            }
-
-            if ($verifyStmt) {
-                $verifyStmt->close();
-            }
-
-            if ($columnStmt) {
-                $columnStmt->close();
-            }
+    try {
+        check_form_token();
+        $password = $_POST['password'] ?? '';
+        if (!is_string($password) || $password !== ($_POST['confirm_password'] ?? '')) {
+            throw new DomainException('Passwords do not match.');
         }
+        validate_account_details($f_name, $l_name, $email, $password);
+        $user = create_account($conn, $f_name, $l_name, $email, $password, NON_MEMBER);
+        try {
+            notify_member($conn, $user + ['f_name' => $f_name, 'l_name' => $l_name], 'registered:' . $user['user_id'],
+                'Membership account created', 'Your account is ready. Sign in to apply for membership.',
+                event: 'Member Registration');
+        } catch (Throwable $mailError) {
+            error_log('Registration message: ' . $mailError->getMessage());
+        }
+        sign_in($user);
+        $_SESSION['registration_user_no'] = $user['user_no'];
+        header('Location: register.php', true, 303);
+        exit;
+    } catch (mysqli_sql_exception $failure) {
+        $error = $failure->getCode() === 1062 ? 'This email address is already registered.' : request_error($failure);
+    } catch (Throwable $failure) {
+        $error = request_error($failure);
     }
 }
-
-
-/*
- * Registration success modal data.
- */
-
-if (isset($_SESSION['registration_success'])) {
-
-    $registrationSuccess = true;
-
-    $registrationUserNo = isset(
-        $_SESSION['registration_user_no']
-    )
-        ? (string)$_SESSION['registration_user_no']
-        : '';
-
-    unset(
-        $_SESSION['registration_success'],
-        $_SESSION['registration_user_no']
-    );
+$registrationUserNo = $_SESSION['registration_user_no'] ?? '';
+$registrationSuccess = $registrationUserNo !== '';
+unset($_SESSION['registration_user_no']);
+if (!empty($_SESSION['user_id']) && !$registrationSuccess && $_SERVER['REQUEST_METHOD'] === 'GET') {
+    header('Location: ../dashboard.php');
+    exit;
 }
+form_token();
+$account = $registrationSuccess ? current_account($conn) : null;
 ?>
-
 
 <!DOCTYPE html>
 <html lang="en">
@@ -535,17 +59,13 @@ if (isset($_SESSION['registration_success'])) {
 
     <title>Create Account | Membership Portal</title>
 
-    <!-- Bootstrap CSS -->
-    <link href="https://cdn.jsdelivr.net/npm/bootstrap@5.3.9/dist/css/bootstrap.min.css"
-          rel="stylesheet">
-
-    <!-- Bootstrap Icons -->
-    <link rel="stylesheet"
-          href="https://cdn.jsdelivr.net/npm/bootstrap-icons@1.11.3/font/bootstrap-icons.min.css">
+    <link rel="stylesheet" href="../assets/css/bootstrap.min.css">
+    <link rel="stylesheet" href="../assets/css/icons.css">
 
     <!-- Custom CSS -->
     <link rel="stylesheet"
           href="../assets/css/style.css">
+    <script src="../assets/js/forms.js" defer></script>
 
     <style>
 
@@ -581,8 +101,8 @@ if (isset($_SESSION['registration_success'])) {
             width: 75px;
             height: 75px;
             border-radius: 50%;
-            background: #dcefe3;
-            color: #198754;
+            background: #e8edf6;
+            color: #53689f;
             display: flex;
             align-items: center;
             justify-content: center;
@@ -616,8 +136,8 @@ if (isset($_SESSION['registration_success'])) {
         }
 
         .membership-option.apply-option {
-            border: 2px solid #75a987;
-            background: #f7fff9;
+            border: 2px solid #91a1c8;
+            background: #f5f6fb;
         }
 
         .membership-option h6 {
@@ -643,14 +163,14 @@ if (isset($_SESSION['registration_success'])) {
         }
 
         .apply-btn {
-            background: #198754;
+            background: #344b78;
             color: #fff;
-            border: 1px solid #198754;
+            border: 1px solid #344b78;
         }
 
         .apply-btn:hover {
-            background: #146c43;
-            border-color: #146c43;
+            background: #293b63;
+            border-color: #293b63;
             color: #fff;
         }
 
@@ -686,31 +206,17 @@ if (isset($_SESSION['registration_success'])) {
 
 
 <body>
-
 <div class="login-wrapper">
-
-    <!-- LEFT SIDE: REGISTRATION FORM -->
-
     <section class="login-section">
-
-        <div class="back-link">
-
-            <a href="login.php">
-                <i class="bi bi-arrow-left"></i>
-                Back to login
-            </a>
-
-        </div>
-
-
+        <div class="back-link"><a href="login.php"><i class="bi bi-arrow-left"></i> Back to sign in</a></div>
         <div class="login-content register-content">
 
             <div class="login-heading">
 
-                <h2>Create Your Account</h2>
+                <h1>Create an account</h1>
 
                 <p>
-                    Join us and start your professional journey.
+                    Register to apply for membership and track your applications.
                 </p>
 
             </div>
@@ -731,20 +237,6 @@ if (isset($_SESSION['registration_success'])) {
                 </div>
 
             <?php endif; ?>
-
-
-            <p class="small mb-3"
-               style="color: #6c757d; font-style: italic;">
-
-                Fields marked with
-
-                <span style="color: #dc3545; font-weight: bold;">
-                    *
-                </span>
-
-                are required.
-
-            </p>
 
 
             <form method="POST" action="">
@@ -946,7 +438,7 @@ if (isset($_SESSION['registration_success'])) {
                 <!-- REGISTER BUTTON -->
 
                 <button type="submit"
-                        class="btn login-btn w-100">
+                        class="btn btn-success w-100 mt-2">
 
                     Create Account
 
@@ -957,155 +449,31 @@ if (isset($_SESSION['registration_success'])) {
             </form>
 
 
-            <div class="register-link">
 
-                <p>
-
-                    Already have an account?
-
-                    <a href="login.php">Sign In</a>
-
-                </p>
-
-            </div>
-
-
-            <div class="secure-note">
-
-                <i class="bi bi-shield-check"></i>
-
-                Secure Membership Portal
-
-            </div>
-
+            <div class="register-link"><p>Already have an account? <a href="login.php">Sign In</a></p></div>
+            <div class="secure-note"><i class="bi bi-shield-check" aria-hidden="true"></i> Secure Membership Portal</div>
         </div>
-
-
-        <footer class="login-footer">
-
-            © 2026 Membership and Subscription Management System.
-            All rights reserved.
-
-        </footer>
-
+        <footer class="login-footer">© 2026 Membership and Subscription Management System. All rights reserved.</footer>
     </section>
-
-
-    <!-- RIGHT SIDE: WELCOME PANEL -->
-
-    <section class="welcome-section">
-
-        <div class="welcome-decoration decoration-one"></div>
-
-        <div class="welcome-decoration decoration-two"></div>
-
-
+    <section class="welcome-section" aria-label="Membership portal welcome">
+        <div class="welcome-decoration decoration-one"></div><div class="welcome-decoration decoration-two"></div>
         <div class="welcome-content">
-
-            <div class="brand-logo">
-
-                <div class="brand-icon">
-
-                    <i class="bi bi-mortarboard-fill"></i>
-
-                </div>
-
-                <span>
-                    Member<span class="brand-highlight">Connect</span>
-                </span>
-
-            </div>
-
-
+            <div class="brand-logo"><div class="brand-icon"><i class="bi bi-mortarboard-fill" aria-hidden="true"></i></div><span>Member<span class="brand-highlight">Connect</span></span></div>
             <div class="welcome-message">
-
-                <span class="welcome-tag">
-
-                    BECOME A PART OF OUR COMMUNITY
-
-                </span>
-
-
-                <h1>
-
-                    Your journey<br>
-
-                    <span>begins here.</span>
-
-                </h1>
-
-
-                <p>
-
-                    Create your account to explore membership
-                    opportunities, submit applications and manage
-                    your professional membership.
-
-                </p>
-
-
+                <span class="welcome-tag">BECOME A PART OF OUR COMMUNITY</span>
+                <h1>Your journey<br><span>begins here.</span></h1>
+                <p>Create your account to explore membership opportunities, submit applications and manage your professional membership.</p>
                 <div class="welcome-features">
-
-                    <div>
-
-                        <i class="bi bi-check-circle-fill"></i>
-
-                        Simple account registration
-
-                    </div>
-
-
-                    <div>
-
-                        <i class="bi bi-check-circle-fill"></i>
-
-                        Apply for membership online
-
-                    </div>
-
-
-                    <div>
-
-                        <i class="bi bi-check-circle-fill"></i>
-
-                        Manage your membership journey
-
-                    </div>
-
-
-                    <div>
-
-                        <i class="bi bi-check-circle-fill"></i>
-
-                        Access your account anytime
-
-                    </div>
-
+                    <div><i class="bi bi-check-circle-fill"></i> Simple account registration</div>
+                    <div><i class="bi bi-check-circle-fill"></i> Apply for membership online</div>
+                    <div><i class="bi bi-check-circle-fill"></i> Manage your membership journey</div>
+                    <div><i class="bi bi-check-circle-fill"></i> Access your account anytime</div>
                 </div>
-
             </div>
-
-
-            <div class="welcome-bottom">
-
-                <span>MEMBERSHIP</span>
-
-                <span class="bottom-dot"></span>
-
-                <span>DEVELOPMENT</span>
-
-                <span class="bottom-dot"></span>
-
-                <span>EXCELLENCE</span>
-
-            </div>
-
+            <div class="welcome-bottom"><span>MEMBERSHIP</span><span class="bottom-dot"></span><span>DEVELOPMENT</span><span class="bottom-dot"></span><span>EXCELLENCE</span></div>
         </div>
-
     </section>
-
 </div>
-
 
 <!-- REGISTRATION SUCCESS MODAL -->
 
@@ -1218,7 +586,7 @@ if (isset($_SESSION['registration_success'])) {
                         </p>
 
 
-                        <a href="../membership_application/index.php"
+                        <a href="../membership_application/application.php"
                            class="apply-btn">
 
                             Apply Now
@@ -1254,7 +622,7 @@ if (isset($_SESSION['registration_success'])) {
                         </p>
 
 
-                        <a href="../index.php"
+                        <a href="../dashboard.php"
                            class="continue-btn">
 
                             Continue
@@ -1429,9 +797,10 @@ document.addEventListener('DOMContentLoaded', function () {
 </script>
 
 
+<script src="../assets/js/bootstrap.bundle.min.js" defer></script>
 <!-- BOOTSTRAP JAVASCRIPT -->
 
-<script src="https://cdn.jsdelivr.net/npm/bootstrap@5.3.9/dist/js/bootstrap.bundle.min.js"></script>
+
 
 
 <?php
@@ -1472,3 +841,4 @@ document.addEventListener('DOMContentLoaded', function () {
 
 </body>
 </html>
+

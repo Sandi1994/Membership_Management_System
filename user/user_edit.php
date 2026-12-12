@@ -1,21 +1,9 @@
 <?php
-error_reporting(E_ALL);
-ini_set('display_errors', 0);
-
-if (session_status() === PHP_SESSION_NONE) {
-    session_start();
-}
-
-if (!isset($_SESSION['user_id'])) {
-    header('Location: ../auth/login.php');
-    exit();
-}
 
 require_once __DIR__ . '/../config/config.php';
+require_once __DIR__ . '/../includes/workspace.php';
 
-function h($value) {
-    return htmlspecialchars((string)$value, ENT_QUOTES, 'UTF-8');
-}
+$viewer = require_account($conn, '../', [MANAGER, STAFF]);
 
 // Role permissions:
 // 3 = Membership Manager
@@ -54,7 +42,7 @@ $success = false;
 // Load account by user_no. Membership details are intentionally not joined here.
 $stmt = $conn->prepare(
     'SELECT u.user_id, u.user_no, u.f_name, u.l_name, u.email,
-            u.is_active, u.is_deleted, u.created_date, ur.role_name
+            u.is_active, u.is_deleted, u.role_id, u.created_date, ur.role_name
      FROM users u
      LEFT JOIN user_role ur ON ur.role_id = u.role_id
      WHERE u.user_no = ? LIMIT 1'
@@ -84,10 +72,10 @@ if ($userId === (int)$_SESSION['user_id']) {
     exit();
 }
 
-// Only Manager can edit deactivated accounts.
-if ((int)$user['is_deleted'] === 1 && !$isManager) {
+// Only Manager can edit deleted accounts.
+if (!$isManager && ((int)$user['is_deleted'] === 1 || in_array((int)$user['role_id'], [MANAGER, STAFF], true))) {
     header('HTTP/1.1 403 Forbidden');
-    exit('Only the Membership Manager can edit deactivated accounts.');
+    exit('Only the Membership Manager can edit staff or deleted accounts.');
 }
 
 if ($_SERVER['REQUEST_METHOD'] === 'POST') {
@@ -156,7 +144,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
                 $errors[] = 'The selected user could not be found.';
             } elseif ((int)$latestStatus['is_deleted'] === 1 && !$isManager) {
                 header('HTTP/1.1 403 Forbidden');
-                exit('Only the Membership Manager can edit deactivated accounts.');
+                exit('Only the Membership Manager can edit deleted accounts.');
             }
         }
     }
@@ -165,13 +153,13 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
         $update = $conn->prepare(
             'UPDATE users
              SET f_name = ?, l_name = ?, email = ?
-             WHERE user_id = ?'
+             WHERE user_id = ? AND (? = 3 OR (is_deleted = 0 AND role_id NOT IN (3, 4)))'
         );
 
         if (!$update) {
             $errors[] = 'Could not prepare the update. Please try again.';
         } else {
-            $update->bind_param('sssi', $firstName, $lastName, $email, $userId);
+            $update->bind_param('sssii', $firstName, $lastName, $email, $userId, $roleId);
 
             if ($update->execute()) {
                 $success = true;
@@ -191,106 +179,9 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
 // Keep user_no in the URL for both Back and form submission.
 $backUrl = 'user_view.php?user_no=' . urlencode((string)$userNo);
 $editUrl = 'user_edit.php?user_no=' . urlencode((string)$userNo);
+workspace_start('Edit user account', $viewer, 'user/user_find.php', description: 'Update the name and email address on this account.');
 ?>
-<!doctype html>
-<html lang="en">
-<head>
-    <meta charset="utf-8">
-    <meta name="viewport" content="width=device-width, initial-scale=1">
-    <title>Edit User | Membership System</title>
-    <link rel="stylesheet" href="../assets/css/bootstrap.min.css">
-    <link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/bootstrap-icons@1.11.3/font/bootstrap-icons.min.css">
-    <link rel="stylesheet" href="../assets/css/style.css">
-    <style>
-        body {
-            min-height: 100vh;
-            background: linear-gradient(115deg,#dcefe0 0%,#e9efc8 48%,#f8e9a5 100%);
-            background-attachment: fixed;
-            color: #29433e;
-        }
-        .staff-nav {
-            min-height: 70px;
-            background: rgba(255,253,244,.96);
-            border-bottom: 1px solid rgba(255,255,255,.8);
-            padding: 12px 28px;
-            display: flex;
-            align-items: center;
-            justify-content: space-between;
-            gap: 18px;
-        }
-        .staff-brand {
-            color: #344b3c;
-            font-size: 19px;
-            font-weight: 700;
-            text-decoration: none;
-            white-space: nowrap;
-        }
-        .staff-user {
-            display: flex;
-            align-items: center;
-            gap: 12px;
-            color: #536b5b;
-            font-size: 14px;
-        }
-        .logout-button {
-            display: inline-flex;
-            align-items: center;
-            justify-content: center;
-            gap: 5px;
-            min-height: 40px;
-            padding: 9px 17px;
-            border: 1px solid #0f5d63;
-            border-radius: 9px;
-            background: #0f5d63;
-            color: #fff;
-            font-size: 13px;
-            font-weight: 700;
-            text-decoration: none;
-        }
-        .page-wrapper { padding: 36px 0 55px; }
-        .content-panel {
-            background: rgba(255,255,248,.94);
-            border: 1px solid rgba(255,255,255,.95);
-            border-radius: 18px;
-            padding: 26px;
-            box-shadow: 0 10px 28px rgba(69,83,48,.08);
-        }
-        .page-heading { color: #344b3c; font-weight: 700; }
-        .page-description { color: #687a6c; }
-        @media(max-width:767px) {
-            .staff-nav { padding: 12px 15px; }
-            .staff-user { gap: 7px; font-size: 12px; }
-            .staff-user .user-role { display: none; }
-            .content-panel { padding: 18px; }
-        }
-    </style>
-</head>
-<body>
-<nav class="staff-nav">
-    <a class="staff-brand" href="../dashboard.php">
-        <i class="bi bi-mortarboard-fill me-2"></i>Membership System
-    </a>
-    <div class="staff-user">
-        <span><?php echo h(isset($_SESSION['user_name']) ? $_SESSION['user_name'] : ''); ?></span>
-        <span class="user-role">· <?php echo $isManager ? 'Membership Manager' : 'Membership Ops'; ?></span>
-        <a href="../auth/logout.php" class="logout-button">
-            <i class="bi bi-box-arrow-right"></i> Logout
-        </a>
-    </div>
-</nav>
-
-<main class="container page-wrapper">
-    <div class="d-flex justify-content-between align-items-center flex-wrap gap-3 mb-4">
-        <div>
-            <h1 class="page-heading mb-1">Edit User</h1>
-            <p class="page-description mb-0">Update user account information</p>
-        </div>
-        <a href="<?php echo h($backUrl); ?>" class="btn btn-outline-secondary">
-            <i class="bi bi-arrow-left me-1"></i>Back to User Details
-        </a>
-    </div>
-
-    <section class="content-panel">
+    <section class="workspace-panel">
         <div class="mb-4">
             <div class="text-muted small">User Number</div>
             <div class="fw-semibold"><?php echo h($user['user_no']); ?></div>
@@ -344,29 +235,31 @@ $editUrl = 'user_edit.php?user_no=' . urlencode((string)$userNo);
                 </div>
 
                 <div class="col-md-6">
-                    <label class="form-label fw-semibold">User Role</label>
+                    <label for="account_role" class="form-label">User role</label>
                     <input type="text"
                            class="form-control"
+                           id="account_role"
                            readonly
                            value="<?php echo h($user['role_name'] !== null ? $user['role_name'] : '—'); ?>">
                     <div class="form-text">Role changes are managed separately.</div>
                 </div>
 
                 <div class="col-md-6">
-                    <label class="form-label fw-semibold">Account Status</label>
+                    <label for="account_state" class="form-label">Account status</label>
                     <input type="text"
                            class="form-control"
+                           id="account_state"
                            readonly
                            value="<?php
                                echo (int)$user['is_deleted'] === 1
-                                   ? 'Deactivated'
+                                   ? 'Deleted'
                                    : ((int)$user['is_active'] === 1 ? 'Active' : 'Inactive');
                            ?>">
                 </div>
             </div>
 
             <div class="d-flex justify-content-end gap-2 mt-4">
-                <a href="<?php echo h($backUrl); ?>" class="btn btn-outline-secondary">
+                <a href="<?php echo h($backUrl); ?>" class="btn btn-outline-success">
                     Cancel
                 </a>
                 <button type="submit" class="btn btn-success">
@@ -375,8 +268,4 @@ $editUrl = 'user_edit.php?user_no=' . urlencode((string)$userNo);
             </div>
         </form>
     </section>
-</main>
-
-<script src="../assets/js/bootstrap.bundle.min.js"></script>
-</body>
-</html>
+<?php workspace_end(); ?>

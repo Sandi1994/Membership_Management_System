@@ -1,764 +1,287 @@
-
 <?php
-session_start();
 
 require_once __DIR__ . '/../config/config.php';
+require_once __DIR__ . '/../includes/account.php';
+require_once __DIR__ . '/../includes/membership.php';
+require_once __DIR__ . '/../includes/workspace.php';
+require_once __DIR__ . '/../includes/application_details.php';
 
-// Generate CSRF token
-if (empty($_SESSION['csrf_token'])) {
-    $_SESSION['csrf_token'] = bin2hex(random_bytes(32));
-}
-
+$account = require_account($conn, '../', [NON_MEMBER, MEMBER]);
+$userId = (int)$account['user_id'];
 $error = '';
-
-$f_name = '';
-$l_name = '';
-$email = '';
-
-// Registration success message
-$registrationSuccess = false;
-
-// Process registration
+$editApp = null;
+$editingApplication = $editingApplication ?? false;
+$id = whole_number(field($_GET, 'id'), 1, PHP_INT_MAX);
+if ($editingApplication) {
+    $editApp = $id ? application_record($conn, $id) : null;
+    if (!$editApp || (int)$editApp['user_id'] !== $userId) {
+        http_response_code(404);
+        exit('Application unavailable.');
+    }
+    if ($editApp['m_status'] !== 'Pending') {
+        flash_redirect('application.php?id=' . $id, 'This application has already been reviewed.');
+    }
+}
 if ($_SERVER['REQUEST_METHOD'] === 'POST') {
-
-    // Verify CSRF token
-    if (
-        !isset($_POST['csrf_token']) ||
-        !hash_equals($_SESSION['csrf_token'], $_POST['csrf_token'])
-    ) {
-        $error = "Invalid request. Please try again.";
-
-    } else {
-
-        $f_name = trim(isset($_POST['f_name']) ? $_POST['f_name'] : '');
-        $l_name = trim(isset($_POST['l_name']) ? $_POST['l_name'] : '');
-        $email = trim(isset($_POST['email']) ? $_POST['email'] : '');
-        $password = isset($_POST['password']) ? $_POST['password'] : '';
-        $confirm_password = isset($_POST['confirm_password']) ? $_POST['confirm_password'] : '';
-
-        // Validate required fields
-        if (
-            $f_name === '' ||
-            $l_name === '' ||
-            $email === '' ||
-            $password === '' ||
-            $confirm_password === ''
-        ) {
-            $error = "Please complete all required fields.";
-
-        } elseif (!filter_var($email, FILTER_VALIDATE_EMAIL)) {
-            $error = "Please enter a valid email address.";
-
-        } elseif (
-            strlen($password) < 8 ||
-            !preg_match('/[A-Z]/', $password) ||
-            !preg_match('/[a-z]/', $password) ||
-            !preg_match('/[0-9]/', $password) ||
-            !preg_match('/[^A-Za-z0-9]/', $password)
-        ) {
-            $error = "Please choose a password that meets all the listed requirements.";
-
-        } elseif ($password !== $confirm_password) {
-            $error = "Passwords do not match.";
-
-        } else {
-
-            // Find the Non-member role automatically
-            $roleSql = "SELECT role_id
-                        FROM user_role
-                        WHERE LOWER(REPLACE(REPLACE(role_name, ' ', ''), '-', '')) = 'nonmember'
-                        LIMIT 1";
-
-            $roleStmt = $conn->prepare($roleSql);
-            $roleStmt->execute();
-
-            $roleResult = $roleStmt->get_result();
-
-            if ($roleResult->num_rows !== 1) {
-
-                $error = "The Non-member role is not configured. Please contact the administrator.";
-
-            } else {
-
-                $roleData = $roleResult->fetch_assoc();
-                $nonMemberRoleId = (int) $roleData['role_id'];
-
-                // Check whether email already exists
-                $checkSql = "SELECT user_id
-                             FROM users
-                             WHERE email = ?
-                             LIMIT 1";
-
-                $checkStmt = $conn->prepare($checkSql);
-                $checkStmt->bind_param("s", $email);
-                $checkStmt->execute();
-
-                $existingUser = $checkStmt->get_result();
-
-                if ($existingUser->num_rows > 0) {
-
-                    $error = "This email address is already registered.";
-
-                } else {
-
-                    // Hash password
-                    $passwordHash = password_hash(
-                        $password,
-                        PASSWORD_DEFAULT
-                    );
-
-                    // Insert new Non-member account
-                    $insertSql = "INSERT INTO users
-                        (f_name, l_name, email, password_hash,
-                         is_active, created_date, role_id)
-                        VALUES (?, ?, ?, ?, 1, NOW(), ?)";
-
-                    $insertStmt = $conn->prepare($insertSql);
-
-                    $insertStmt->bind_param(
-                        "ssssi",
-                        $f_name,
-                        $l_name,
-                        $email,
-                        $passwordHash,
-                        $nonMemberRoleId
-                    );
-
-                    if ($insertStmt->execute()) {
-
-                        $newUserId = $conn->insert_id;
-
-                        // Automatically log in the newly registered user
-                        session_regenerate_id(true);
-
-                        $_SESSION['user_id'] = $newUserId;
-                        $_SESSION['email'] = $email;
-                        $_SESSION['role_id'] = $nonMemberRoleId;
-
-                        // Generate a fresh CSRF token
-                        $_SESSION['csrf_token'] = bin2hex(random_bytes(32));
-
-                        // Redirect to prevent duplicate form submission
-                        $_SESSION['registration_success'] = true;
-
-                        header("Location: register.php");
-                        exit();
-
-                    } else {
-                        $error = "Registration failed. Please try again.";
-                    }
-
-                    $insertStmt->close();
-                }
-
-                $checkStmt->close();
-            }
-
-            $roleStmt->close();
-        }
+    try {
+        check_form_token();
+        $created = submit_application($conn, $userId, $_POST, $editingApplication ? $id : null);
+        flash_redirect('application.php?id=' . $created,
+            $editingApplication ? 'Application updated.' : 'Application submitted. Staff will review your details.');
+    } catch (Throwable $failure) {
+        $error = request_error($failure);
     }
 }
 
-// Display success popup after redirect
-if (isset($_SESSION['registration_success'])) {
-    $registrationSuccess = true;
-    unset($_SESSION['registration_success']);
-}
-?>
-
-<!DOCTYPE html>
-<html lang="en">
-
-<head>
-    <meta charset="UTF-8">
-    <meta name="viewport" content="width=device-width, initial-scale=1.0">
-
-    <title>Create Account | Membership Portal</title>
-
-    <!-- Bootstrap CSS -->
-    <link href="https://cdn.jsdelivr.net/npm/bootstrap@5.3.9/dist/css/bootstrap.min.css"
-          rel="stylesheet">
-
-    <!-- Bootstrap Icons -->
-    <link rel="stylesheet"
-          href="https://cdn.jsdelivr.net/npm/bootstrap-icons@1.11.3/font/bootstrap-icons.min.css">
-
-    <!-- Custom CSS -->
-    <link rel="stylesheet" href="../assets/css/style.css">
-
-    <style>
-        .register-content {
-            max-width: 440px;
-        }
-
-        .register-content .login-heading {
-            margin-bottom: 25px;
-        }
-
-        .register-content .mb-3 {
-            margin-bottom: 17px !important;
-        }
-
-        .register-content .login-btn {
-            margin-top: 8px;
-        }
-
-        /* Registration success modal */
-
-        .success-modal {
-            border: none;
-            border-radius: 20px;
-            overflow: hidden;
-        }
-
-        .success-modal .modal-body {
-            padding: 35px;
-        }
-
-        .success-icon {
-            width: 75px;
-            height: 75px;
-            border-radius: 50%;
-            background: #dcefe3;
-            color: #198754;
-            display: flex;
-            align-items: center;
-            justify-content: center;
-            font-size: 38px;
-            margin: 0 auto 20px;
-        }
-
-        .application-message {
-            background: #edf7f5;
-            border-radius: 12px;
-            padding: 18px;
-            margin: 22px 0;
-            color: #465d59;
-            font-size: 14px;
-        }
-
-        .membership-options {
-            display: flex;
-            gap: 15px;
-            text-align: left;
-            margin-top: 22px;
-        }
-
-        .membership-option {
-            flex: 1;
-            min-width: 0;
-            padding: 20px;
-            border: 1px solid #dee2e6;
-            border-radius: 14px;
-            background: #fff;
-        }
-
-        .membership-option.apply-option {
-            border: 2px solid #75a987;
-            background: #f7fff9;
-        }
-
-        .membership-option h6 {
-            font-weight: 700;
-            margin-bottom: 8px;
-        }
-
-        .membership-option p {
-            color: #6c757d;
-            font-size: 13px;
-            min-height: 40px;
-        }
-
-        .apply-btn,
-        .continue-btn {
-            display: block;
-            width: 100%;
-            border-radius: 9px;
-            padding: 11px 12px;
-            font-weight: 600;
-            text-decoration: none;
-            text-align: center;
-        }
-
-        .apply-btn {
-            background: #198754;
-            color: #fff;
-            border: 1px solid #198754;
-        }
-
-        .apply-btn:hover {
-            background: #146c43;
-            border-color: #146c43;
-            color: #fff;
-        }
-
-        .continue-btn {
-            background: #fff;
-            color: #2871b8;
-            border: 1px solid #2871b8;
-        }
-
-        .continue-btn:hover {
-            background: #2871b8;
-            color: #fff;
-        }
-
-        @media (max-width: 575.98px) {
-            .success-modal .modal-body {
-                padding: 25px 18px;
-            }
-
-            .membership-options {
-                flex-direction: column;
-            }
-
-            .membership-option p {
-                min-height: 0;
-            }
-        }
-    </style>
-</head>
-
-<body>
-
-<div class="login-wrapper">
-
-    <!-- LEFT SIDE: REGISTRATION FORM -->
-    <section class="login-section">
-
-        <div class="back-link">
-            <a href="login.php">
-                <i class="bi bi-arrow-left"></i> Back to login
-            </a>
-        </div>
-
-        <div class="login-content register-content">
-
-            <div class="login-heading">
-                <h2>Membership Application</h2>
-                <p>Join us and start your professional journey.</p>
-            </div>
-
-            <?php if ($error !== ''): ?>
-                <div class="alert alert-danger" role="alert">
-                    <?= htmlspecialchars($error) ?>
-                </div>
-            <?php endif; ?>
-
-                <p class="small mb-3" style="color: #6c757d; font-style: italic;">
-                    Fields marked with
-                    <span style="color: #dc3545; font-weight: bold;">*</span>
-                    are required.
-                </p>
-
-            <form method="POST" action="">
-
-                <input type="hidden"
-                       name="csrf_token"
-                       value="<?= htmlspecialchars($_SESSION['csrf_token']) ?>">
-
-                <!-- FIRST NAME -->
-                <div class="mb-3">
-                    <label for="f_name" class="form-label">
-                        First Name<span class="text-danger">*</span>
-                    </label>
-
-                    <input type="text"
-                           class="form-control"
-                           id="f_name"
-                           name="f_name"
-                           placeholder="Enter your first name"
-                           value="<?= htmlspecialchars($f_name) ?>"
-                           maxlength="255"
-                           autocomplete="given-name"
-                           required>
-                </div>
-
-                <!-- LAST NAME -->
-                <div class="mb-3">
-                    <label for="l_name" class="form-label">
-                        Last Name<span class="text-danger">*</span>
-                    </label>
-
-                    <input type="text"
-                           class="form-control"
-                           id="l_name"
-                           name="l_name"
-                           placeholder="Enter your last name"
-                           value="<?= htmlspecialchars($l_name) ?>"
-                           maxlength="255"
-                           autocomplete="family-name"
-                           required>
-                </div>
-
-                <!-- EMAIL -->
-                <div class="mb-3">
-                    <label for="email" class="form-label">
-                        Email Address<span class="text-danger">*</span>
-                    </label>
-
-                    <input type="email"
-                           class="form-control"
-                           id="email"
-                           name="email"
-                           placeholder="Enter your email"
-                           value="<?= htmlspecialchars($email) ?>"
-                           maxlength="255"
-                           autocomplete="email"
-                           required>
-                </div>
-
-                <!-- NEW PASSWORD -->
-                <div class="mb-3">
-                    <label for="password" class="form-label">
-                        Choose a New Password<span class="text-danger">*</span>
-                    </label>
-
-                    <input type="password"
-                           class="form-control"
-                           id="password"
-                           name="password"
-                           placeholder="Choose a new password"
-                           minlength="8"
-                           autocomplete="new-password"
-                           aria-describedby="passwordRequirements"
-                           required>
-
-                    <div class="form-text mt-2" id="passwordRequirements">
-                        Your password must include:
-                    </div>
-
-                    <ul class="list-unstyled small mt-2 mb-0" id="passwordRules">
-                        <li class="password-rule text-muted" data-rule="length">
-                            <i class="bi bi-circle me-1"></i> At least 8 characters
-                        </li>
-                        <li class="password-rule text-muted" data-rule="uppercase">
-                            <i class="bi bi-circle me-1"></i> At least one uppercase letter (A–Z)
-                        </li>
-                        <li class="password-rule text-muted" data-rule="lowercase">
-                            <i class="bi bi-circle me-1"></i> At least one lowercase letter (a–z)
-                        </li>
-                        <li class="password-rule text-muted" data-rule="number">
-                            <i class="bi bi-circle me-1"></i> At least one number (0–9)
-                        </li>
-                        <li class="password-rule text-muted" data-rule="special">
-                            <i class="bi bi-circle me-1"></i> At least one special character (e.g. !@#$%)
-                        </li>
-                    </ul>
-                </div>
-
-                <!-- CONFIRM NEW PASSWORD -->
-                <div class="mb-3">
-                    <label for="confirm_password" class="form-label">
-                        Confirm New Password<span class="text-danger">*</span>
-                    </label>
-
-                    <input type="password"
-                           class="form-control"
-                           id="confirm_password"
-                           name="confirm_password"
-                           placeholder="Enter your new password again"
-                           minlength="8"
-                           autocomplete="new-password"
-                           aria-describedby="passwordMatchMessage"
-                           required>
-
-                    <div class="small mt-2" id="passwordMatchMessage" aria-live="polite"></div>
-                </div>
-
-                <!-- REGISTER BUTTON -->
-                <button type="submit" class="btn login-btn w-100">
-                    Create Account
-                    <i class="bi bi-arrow-right ms-2"></i>
-                </button>
-
-            </form>
-
-            <div class="register-link">
-                <p>
-                    Already have an account?
-                    <a href="login.php">Sign In</a>
-                </p>
-            </div>
-
-            <div class="secure-note">
-                <i class="bi bi-shield-check"></i>
-                Secure Membership Portal
-            </div>
-
-        </div>
-
-        <footer class="login-footer">
-            © 2026 Membership and Subscription Management System.
-            All rights reserved.
-        </footer>
-
-    </section>
-
-
-    <!-- RIGHT SIDE: WELCOME PANEL -->
-    <section class="welcome-section">
-
-        <div class="welcome-decoration decoration-one"></div>
-        <div class="welcome-decoration decoration-two"></div>
-
-        <div class="welcome-content">
-
-            <div class="brand-logo">
-                <div class="brand-icon">
-                    <i class="bi bi-mortarboard-fill"></i>
-                </div>
-
-                <span>Member<span class="brand-highlight">Connect</span></span>
-            </div>
-
-            <div class="welcome-message">
-
-                <span class="welcome-tag">
-                    BECOME A PART OF OUR COMMUNITY
-                </span>
-
-                <h1>
-                    Your journey<br>
-                    <span>begins here.</span>
-                </h1>
-
-                <p>
-                    Create your account to explore membership
-                    opportunities, submit applications and manage
-                    your professional membership.
-                </p>
-
-                <div class="welcome-features">
-
-                    <div>
-                        <i class="bi bi-check-circle-fill"></i>
-                        Simple account registration
-                    </div>
-
-                    <div>
-                        <i class="bi bi-check-circle-fill"></i>
-                        Apply for membership online
-                    </div>
-
-                    <div>
-                        <i class="bi bi-check-circle-fill"></i>
-                        Manage your membership journey
-                    </div>
-
-                    <div>
-                        <i class="bi bi-check-circle-fill"></i>
-                        Access your account anytime
-                    </div>
-
-                </div>
-
-            </div>
-
-            <div class="welcome-bottom">
-                <span>MEMBERSHIP</span>
-                <span class="bottom-dot"></span>
-                <span>DEVELOPMENT</span>
-                <span class="bottom-dot"></span>
-                <span>EXCELLENCE</span>
-            </div>
-
-        </div>
-
-    </section>
-
-</div>
-
-
-<!-- REGISTRATION SUCCESS MODAL -->
-<div class="modal fade"
-     id="registrationSuccessModal"
-     tabindex="-1"
-     aria-labelledby="registrationSuccessTitle"
-     aria-hidden="true">
-
-    <div class="modal-dialog modal-dialog-centered modal-lg">
-
-        <div class="modal-content success-modal">
-
-            <div class="modal-body text-center">
-
-                <div class="success-icon">
-                    <i class="bi bi-check-lg"></i>
-                </div>
-
-                <h4 class="fw-bold mb-2" id="registrationSuccessTitle">
-                    Registration Successful!
-                </h4>
-
-                <p class="text-muted">
-                    Your account has been created successfully.
-                </p>
-
-                <div class="application-message">
-                    <h5 class="fw-bold mb-2">
-                        Would you like to apply for membership now?
-                    </h5>
-
-                    <p class="mb-0">
-                        You can submit a membership application now or
-                        continue using the system as a non-member.
-                    </p>
-                </div>
-
-                <div class="membership-options">
-
-                    <div class="membership-option apply-option">
-                        <div class="mb-3">
-                            <i class="bi bi-person-vcard fs-2 text-success"></i>
-                        </div>
-
-                        <h6>Apply for Membership</h6>
-
-                        <p>
-                            Proceed to the membership application form
-                            and explore the available membership categories.
-                        </p>
-
-                        <!-- Keep or update this URL to your membership application page -->
-                        <a href="../membership_application/index.php"
-                           class="apply-btn">
-                            Apply Now
-                            <i class="bi bi-arrow-right ms-2"></i>
-                        </a>
-                    </div>
-
-                    <div class="membership-option">
-                        <div class="mb-3">
-                            <i class="bi bi-people fs-2 text-primary"></i>
-                        </div>
-
-                        <h6>Continue as Non-Member</h6>
-
-                        <p>
-                            Continue to the system and use your account
-                            as a non-member. You can apply for membership
-                            later whenever you're ready.
-                        </p>
-
-                        <!-- Keep or update this URL to your non-member landing page -->
-                        <a href="../index.php" class="continue-btn">
-                            Continue
-                            <i class="bi bi-arrow-right ms-2"></i>
-                        </a>
-                    </div>
-
-                </div>
-
-            </div>
-
-        </div>
-
+if (isset($_GET['id']) && !$editingApplication) {
+    $app = $id ? application_record($conn, $id) : null;
+    if (!$app || (int)$app['user_id'] !== $userId) {
+        http_response_code(404);
+        exit('Application unavailable.');
+    }
+    workspace_start('Application details', $account, 'membership_application/application.php');
+    show_application($app, application_files($conn, $id));
+    ?>
+    <div class="d-flex gap-2 flex-wrap">
+        <a class="btn btn-outline-success" href="application.php">My applications</a>
+        <?php if ($app['m_status'] === 'Pending'): ?>
+            <a class="btn btn-success" href="application_edit.php?id=<?= $id ?>">Edit application</a>
+        <?php endif; ?>
+        <?php if (in_array($app['m_status'], ['Pending', 'Checked'], true) || $app['payment_stage'] === 'Pending'): ?>
+            <a class="btn btn-outline-danger" href="application_delete.php?id=<?= $id ?>">Withdraw application</a>
+        <?php endif; ?>
+        <?php if ($app['payment_stage'] === 'Pending'): ?>
+            <a class="btn btn-success" href="../payments/payment_create.php">Continue to payment</a>
+        <?php endif; ?>
     </div>
+    <?php
+    workspace_end();
+    exit;
+}
 
+$member = member_record($conn, $userId);
+$terms = membership_terms($conn, $member);
+$status = membership_status($terms['current'], settings($conn));
+$open = open_application($conn, $userId);
+$type = allowed_request($terms, $status);
+$tiers = $type && (!$open || $editApp) ? eligible_tiers($conn, $type, $terms['current']) : [];
+$applications = $conn->execute_query(
+    'SELECT a.application_id, a.request_type, a.m_status, a.submitted_date, c.name AS tier
+     FROM membership_application a JOIN membership_category c ON c.category_id = a.m_category_id
+     WHERE a.user_id = ? ORDER BY a.application_id DESC',
+    [$userId]
+)->fetch_all(MYSQLI_ASSOC);
+
+$lastApplication = $conn->execute_query(
+    'SELECT qualification, qualification_level, professional_track, industry_experience
+     FROM membership_application WHERE user_id = ? AND m_status = ? ORDER BY application_id DESC LIMIT 1',
+    [$userId, 'Approved']
+)->fetch_assoc();
+$lastApplication = $editApp ?? $lastApplication;
+$prefill = [
+    'track' => $lastApplication['professional_track'] ?? '',
+    'qualification_level' => $lastApplication['qualification_level'] ?? '',
+    'qualification_details' => $lastApplication['qualification'] ?? '',
+    'years' => $lastApplication['industry_experience'] ?? '0',
+];
+if ($editApp) {
+    $prefill['tier_id'] = (string)$editApp['m_category_id'];
+}
+$input = $_POST + $prefill + ($editApp ?? []) + ($member ?? []) + $_GET;
+$formAction = $editingApplication ? 'application_edit.php?id=' . $id : 'application.php';
+
+workspace_start($editingApplication ? 'Edit application #' . $id : 'My applications', $account,
+    'membership_application/application.php', description: 'Check request status or apply for a membership tier.');
+show_error($error);
+?>
+<?php if (($open || $terms['pending']) && !$editApp): ?>
+    <div class="alert alert-info" role="status">
+        You have a request in progress.
+        <a class="alert-link" href="../memberships/membership_view.php">View its status and available actions.</a>
+    </div>
+<?php elseif ($tiers): ?>
+<div class="application-columns">
+    <section class="workspace-panel application-form" aria-labelledby="application-form-title">
+        <div class="workspace-panel-heading">
+            <div>
+                <h2 id="application-form-title"><?= h($editApp ? 'Update your application' : match ($type) {
+                    'Upgrade' => 'Request a membership upgrade',
+                    'Reactivation' => 'Request membership reactivation',
+                    default => 'Apply for membership',
+                }) ?></h2>
+                <p>Staff check your eligibility and supporting evidence before a manager makes a decision.</p>
+            </div>
+            <a class="btn btn-sm btn-outline-success" href="#application-history">Application history</a>
+        </div>
+        <form method="post" action="<?= h($formAction) ?>" enctype="multipart/form-data">
+            <?php csrf_input(); ?>
+            <fieldset class="workspace-form-section">
+                <legend><i class="bi bi-mortarboard" aria-hidden="true"></i> Tier and qualifications</legend>
+                <div class="row g-3">
+                    <div class="col-md-6">
+                        <div class="d-flex flex-wrap justify-content-between gap-1">
+                            <label for="tier_id" class="form-label">Membership tier</label>
+                            <a class="small d-md-none" href="#tier-guide">View tier guide</a>
+                        </div>
+                        <select name="tier_id" id="tier_id" class="form-select" required>
+                            <option value="">Choose a tier</option>
+                            <?php foreach ($tiers as $tier): ?>
+                                <option value="<?= h($tier['category_id']) ?>"
+                                    <?= field($input, 'tier_id') === (string)$tier['category_id'] ? 'selected' : '' ?>>
+                                    <?= h($tier['name']) ?>
+                                </option>
+                            <?php endforeach; ?>
+                        </select>
+                    </div>
+                    <div class="col-md-6">
+                        <label for="track" class="form-label">Professional background</label>
+                        <select name="track" id="track" class="form-select" required>
+                            <option value="">Choose your background</option>
+                            <?php foreach (TRACKS as $key => $label): ?>
+                                <option value="<?= h($key) ?>" <?= field($input, 'track') === $key ? 'selected' : '' ?>><?= h($label) ?></option>
+                            <?php endforeach; ?>
+                        </select>
+                    </div>
+                    <div class="col-md-6">
+                        <label for="qualification_level" class="form-label">Qualification level</label>
+                        <select name="qualification_level" id="qualification_level" class="form-select" required>
+                            <option value="">Choose a qualification level</option>
+                            <?php foreach (QUALIFICATIONS as $key => $label): ?>
+                                <option value="<?= h($key) ?>" <?= (string)(is_scalar($input['qualification_level']) ? $input['qualification_level'] : '') === (string)$key ? 'selected' : '' ?>>
+                                    <?= h($label) ?>
+                                </option>
+                            <?php endforeach; ?>
+                        </select>
+                    </div>
+                    <div class="col-md-6">
+                        <label for="years" class="form-label">Years of relevant experience</label>
+                        <input type="number" min="0" max="80" id="years" name="years" class="form-control" required value="<?= h(field($input, 'years')) ?>">
+                    </div>
+                    <div class="col-12">
+                        <label for="qualification_details" class="form-label">Course or qualification and institution</label>
+                        <input type="text" id="qualification_details" name="qualification_details" class="form-control" maxlength="255"
+                               value="<?= h(field($input, 'qualification_details')) ?>" aria-describedby="qualification-help">
+                        <div class="form-text" id="qualification-help">Leave blank if you selected no formal finance qualification.</div>
+                    </div>
+
+                </div>
+            </fieldset>
+            <fieldset class="workspace-form-section">
+                <legend><i class="bi bi-person-vcard" aria-hidden="true"></i> Personal and contact details</legend>
+                <div class="row g-3">
+                    <div class="col-md-6">
+                        <label for="dob" class="form-label">Date of birth</label>
+                        <input type="date" id="dob" name="dob" class="form-control" required min="1900-01-01"
+                               max="<?= h(local_day()->format('Y-m-d')) ?>" value="<?= h(field($input, 'dob')) ?>">
+                    </div>
+                    <?php foreach ([
+                        'phone' => ['Telephone', 30, true, 'tel', 'tel'],
+                        'address' => ['Street address', 255, true, 'text', 'street-address'],
+                        'city' => ['City', 255, true, 'text', 'address-level2'],
+                        'profession' => ['Occupation', 255, true, 'text', 'organization-title'],
+                        'organisation' => ['Employer or institution (optional)', 255, false, 'text', 'organization'],
+                    ] as $name => [$label, $limit, $required, $inputType, $autocomplete]): ?>
+                        <div class="col-md-6">
+                            <label for="<?= h($name) ?>" class="form-label"><?= h($label) ?></label>
+                            <input type="<?= h($inputType) ?>" id="<?= h($name) ?>" name="<?= h($name) ?>" class="form-control"
+                                   value="<?= h(field($input, $name)) ?>" maxlength="<?= h($limit) ?>" autocomplete="<?= h($autocomplete) ?>"
+                                   <?= $required ? 'required' : '' ?>>
+                        </div>
+                    <?php endforeach; ?>
+
+                </div>
+            </fieldset>
+            <fieldset class="workspace-form-section">
+                <legend><i class="bi bi-paperclip" aria-hidden="true"></i> Documents</legend>
+                <div class="row g-3">
+                    <div class="col-12">
+                        <label for="proof" class="form-label">Supporting evidence</label>
+                        <input type="file" name="proof" id="proof" class="form-control" accept=".pdf,.jpg,.jpeg,.png" aria-describedby="proof-help">
+                        <div class="form-text" id="proof-help">One PDF, JPG or PNG up to 2 MB. <?= $editApp ? 'Leave blank to keep your evidence for the same tier.' : 'Check the tier guide to see if evidence is required.' ?></div>
+                    </div>
+
+                </div>
+            </fieldset>
+            <div class="d-flex flex-wrap gap-2 mt-4">
+                <button class="btn btn-success" type="submit">
+                    <?= $editApp ? 'Check eligibility and save' : 'Check eligibility and submit' ?>
+                </button>
+                <?php if ($editApp): ?><a class="btn btn-outline-success" href="application.php?id=<?= $id ?>">Cancel</a><?php endif; ?>
+            </div>
+        </form>
+    </section>
+    <aside class="workspace-panel application-guide" id="tier-guide" tabindex="-1" aria-labelledby="tier-guide-title">
+        <div class="workspace-panel-heading">
+            <div class="d-flex gap-3 align-items-center">
+                <span class="workspace-icon workspace-icon-gold"><i class="bi bi-award" aria-hidden="true"></i></span>
+                <div>
+                    <h2 id="tier-guide-title">Tier guide</h2>
+                    <p>Compare eligibility, fees and evidence.</p>
+                </div>
+            </div>
+        </div>
+        <?php $chosenTier = field($input, 'tier_id') ?: (string)$tiers[0]['category_id']; ?>
+        <?php foreach ($tiers as $tier): ?>
+            <details name="application-tiers" id="application-tier-<?= (int)$tier['category_id'] ?>" <?= $chosenTier === (string)$tier['category_id'] ? 'open' : '' ?>>
+                <summary><?= h($tier['name']) ?></summary>
+                <div>
+                    <dl class="mb-2">
+                        <dt><?= $type === 'Upgrade' ? 'New membership fee' : 'Membership fee' ?></dt>
+                        <dd><?= h(money($tier['new_membership_fee'])) ?></dd>
+                        <?php if ($type === 'New'): ?>
+                            <dt>Joining fee</dt><dd><?= h(money($tier['joining_fee'])) ?></dd>
+                        <?php endif; ?>
+                    </dl>
+                    <?php if ($tier['eligibility_notes'] !== ''): ?><p class="small text-secondary mb-2"><?= h($tier['eligibility_notes']) ?></p><?php endif; ?>
+                    <span class="state <?= $tier['evidence_required'] ? 'state-warning' : 'state-neutral' ?>">
+                        <?= $tier['evidence_required'] ? 'Evidence required' : 'Evidence optional' ?>
+                    </span>
+                </div>
+            </details>
+        <?php endforeach; ?>
+        <?php if ($type === 'Upgrade'): ?>
+            <p class="form-text mb-0">Your quoted upgrade fee follows the selected tier’s fee settings. Your expiry date stays the same.</p>
+        <?php endif; ?>
+        <a class="btn btn-sm btn-outline-success mt-2 d-md-none" href="#tier_id">Back to tier selection</a>
+    </aside>
 </div>
-
-
-<!-- Live password validation -->
 <script>
-document.addEventListener('DOMContentLoaded', function () {
-    const passwordInput = document.getElementById('password');
-    const confirmInput = document.getElementById('confirm_password');
-    const matchMessage = document.getElementById('passwordMatchMessage');
-
-    if (!passwordInput || !confirmInput) return;
-
-    const rules = {
-        length: value => value.length >= 8,
-        uppercase: value => /[A-Z]/.test(value),
-        lowercase: value => /[a-z]/.test(value),
-        number: value => /[0-9]/.test(value),
-        special: value => /[^A-Za-z0-9]/.test(value)
-    };
-
-    function validatePassword() {
-        const value = passwordInput.value;
-
-        Object.entries(rules).forEach(([ruleName, check]) => {
-            const ruleElement = document.querySelector(
-                '.password-rule[data-rule="' + ruleName + '"]'
-            );
-            if (!ruleElement) return;
-
-            const icon = ruleElement.querySelector('i');
-            const isValid = check(value);
-
-            ruleElement.classList.toggle('text-success', value.length > 0 && isValid);
-            ruleElement.classList.toggle('text-muted', value.length === 0 || !isValid);
-
-            if (icon) {
-                icon.className = value.length > 0 && isValid
-                    ? 'bi bi-check-circle-fill me-1'
-                    : 'bi bi-circle me-1';
-            }
-        });
-
-        passwordInput.setCustomValidity(
-            Object.values(rules).every(check => check(value))
-                ? ''
-                : 'Please meet all password requirements.'
-        );
-
-        validatePasswordMatch();
-    }
-
-    function validatePasswordMatch() {
-        const password = passwordInput.value;
-        const confirmation = confirmInput.value;
-
-        if (confirmation.length === 0) {
-            matchMessage.textContent = '';
-            matchMessage.className = 'small mt-2';
-            confirmInput.setCustomValidity('');
-            return;
-        }
-
-        if (password === confirmation) {
-            matchMessage.textContent = 'Passwords match.';
-            matchMessage.className = 'small mt-2 text-success';
-            confirmInput.setCustomValidity('');
-        } else {
-            matchMessage.textContent = 'Passwords do not match.';
-            matchMessage.className = 'small mt-2 text-danger';
-            confirmInput.setCustomValidity('Passwords do not match.');
-        }
-    }
-
-    passwordInput.addEventListener('input', validatePassword);
-    confirmInput.addEventListener('input', validatePasswordMatch);
+document.getElementById('tier_id').addEventListener('change', event => {
+    const tier = document.getElementById('application-tier-' + event.target.value);
+    if (tier) tier.open = true;
 });
 </script>
-
-<!-- Bootstrap JavaScript -->
-<script src="https://cdn.jsdelivr.net/npm/bootstrap@5.3.9/dist/js/bootstrap.bundle.min.js"></script>
-
-<?php
-// The success flag was already read and cleared after the redirect above.
-$showSuccessModal = $registrationSuccess;
-?>
-
-<?php if ($showSuccessModal): ?>
-<script>
-    document.addEventListener('DOMContentLoaded', function () {
-        const modalElement = document.getElementById('registrationSuccessModal');
-
-        if (modalElement) {
-            const successModal = new bootstrap.Modal(modalElement, {
-                backdrop: 'static',
-                keyboard: false
-            });
-
-            successModal.show();
-        }
-    });
-</script>
+<?php else: ?>
+    <div class="workspace-panel">
+        <p class="text-secondary">There are no available application options for your current membership.</p>
+        <a class="btn btn-outline-success" href="../memberships/membership_view.php">Open My membership</a>
+    </div>
 <?php endif; ?>
 
-</body>
-</html>
-    
+<section class="workspace-panel application-history" aria-labelledby="application-history">
+    <div class="workspace-panel-heading">
+        <h2 id="application-history">Application history</h2>
+        <?php if ($editApp): ?><a class="btn btn-sm btn-outline-success" href="application.php">Back to my applications</a><?php endif; ?>
+    </div>
+    <?php if (!$applications): ?>
+        <div class="workspace-empty">
+            <i class="bi bi-inbox" aria-hidden="true"></i>
+            <p>You have no submitted applications.</p>
+        </div>
+    <?php else: ?>
+        <ul class="dashboard-activity">
+            <?php foreach ($applications as $row): ?>
+                <li><a href="application.php?id=<?= h($row['application_id']) ?>">
+                    <span class="workspace-icon"><i class="bi bi-file-earmark-text" aria-hidden="true"></i></span>
+                    <span class="dashboard-activity-main">
+                        <span class="dashboard-activity-title"><?= h($row['tier']) ?></span>
+                        <span class="dashboard-activity-meta">#<?= h($row['application_id']) ?> · <?= h($row['request_type']) ?> · <?= h(date_label($row['submitted_date'])) ?></span>
+                    </span>
+                    <?php state_badge($row['m_status']); ?>
+                    <i class="bi bi-chevron-right" aria-hidden="true"></i>
+                </a></li>
+            <?php endforeach; ?>
+        </ul>
+    <?php endif; ?>
+</section>
+<?php workspace_end(); ?>

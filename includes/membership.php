@@ -1,0 +1,425 @@
+<?php
+
+require_once __DIR__ . '/forms.php';
+
+const QUALIFICATIONS = [
+    0 => 'No formal finance qualification',
+    1 => 'Currently studying finance',
+    2 => 'Finance diploma',
+    3 => 'Finance degree or professional qualification',
+];
+const TRACKS = [
+    'Student' => 'Finance student',
+    'Related' => 'Work connected to finance (for example, law or IT)',
+    'Finance' => 'Working directly in finance',
+    'Other' => 'Other',
+];
+
+function transaction(mysqli $conn, callable $save): mixed
+{
+    $conn->begin_transaction();
+    try {
+        $result = $save();
+        $conn->commit();
+        return $result;
+    } catch (Throwable $error) {
+        $conn->rollback();
+        throw $error;
+    }
+}
+
+function lock_user(mysqli $conn, int $userId): array
+{
+    $user = $conn->execute_query(
+        'SELECT * FROM users WHERE user_id = ? AND is_active = 1 AND is_deleted = 0 FOR UPDATE',
+        [$userId]
+    )->fetch_assoc();
+    if (!$user) {
+        throw new DomainException('This account is unavailable.');
+    }
+    return $user;
+}
+
+function audit(mysqli $conn, int $ownerId, int $actorId, string $action, string $entity, int $id,
+    ?string $before, ?string $after): void
+{
+    $conn->execute_query(
+        'INSERT INTO audit_log (user_id, action, entity_name, entity_id, old_value, new_value, logged_at, logged_by)
+         VALUES (?, ?, ?, ?, ?, ?, NOW(), ?)',
+        [$ownerId, $action, $entity, $id, $before, $after, $actorId]
+    );
+}
+
+function notify_member(mysqli $conn, array $user, string $key, string $subject, string $body,
+    ?int $subscription = null, ?int $payment = null, ?int $reminderDays = null, ?string $event = null): bool
+{
+    $template = $event ? $conn->execute_query(
+        'SELECT et_id, et_title, et_body FROM email_template WHERE active_event = ?', [$event]
+    )->fetch_assoc() : null;
+    if ($template) {
+        $tokens = [
+            '{first_name}' => $user['f_name'] ?? '',
+            '{last_name}' => $user['l_name'] ?? '',
+            '{details}' => $body,
+        ];
+        $subject = $template['et_title'];
+        $body = strtr($template['et_body'], $tokens);
+    }
+    $conn->execute_query(
+        "INSERT INTO email_archive
+            (et_id, user_id, subscription_id, payment_id, recipeint_email, delivery_status,
+             subject_line, message_body, dedupe_key, reminder_days)
+         VALUES (?, ?, ?, ?, ?, 'Pending', ?, ?, ?, ?)
+         ON DUPLICATE KEY UPDATE email_id = email_id",
+        [$template['et_id'] ?? null, $user['user_id'], $subscription, $payment, $user['email'], $subject, $body, $key, $reminderDays]
+    );
+    return $conn->affected_rows === 1;
+}
+
+function settings(mysqli $conn): array
+{
+    return $conn->query('SELECT * FROM membership_settings WHERE setting_id = 1')->fetch_assoc();
+}
+
+function active_tiers(mysqli $conn): array
+{
+    return $conn->query(
+        'SELECT * FROM membership_category WHERE is_active = 1 ORDER BY tier_rank, name'
+    )->fetch_all(MYSQLI_ASSOC);
+}
+
+function member_record(mysqli $conn, int $userId): ?array
+{
+    return $conn->execute_query('SELECT * FROM members WHERE user_id = ?', [$userId])->fetch_assoc();
+}
+
+function membership_terms(mysqli $conn, ?array $member): array
+{
+    $terms = ['current' => null, 'future' => null, 'pending' => null];
+    if (!$member) {
+        return $terms;
+    }
+
+    $result = $conn->execute_query(
+        "SELECT s.*, c.name AS tier, c.tier_rank, c.new_membership_fee, c.renewal_fee, c.is_active AS tier_active
+         FROM membership_subscription s JOIN membership_category c ON c.category_id = s.category_id
+         WHERE s.member_id = ? AND s.s_status <> 'Inactive'
+           AND (s.cancelled_at IS NULL OR s.start_date IS NULL OR DATE(s.cancelled_at) >= DATE(s.start_date))
+         ORDER BY s.start_date DESC, s.subscription_id DESC",
+        [$member['member_id']]
+    );
+    $today = local_day()->format('Y-m-d');
+    while ($term = $result->fetch_assoc()) {
+        if ($term['s_status'] === 'Pending') {
+            $terms['pending'] ??= $term;
+        } elseif ($term['start_date'] && substr($term['start_date'], 0, 10) <= $today) {
+            $terms['current'] ??= $term;
+        } elseif ($term['start_date'] && $term['s_status'] === 'Active') {
+            $terms['future'] ??= $term;
+        }
+    }
+    return $terms;
+}
+
+function membership_status(?array $term, array $settings): string
+{
+    if (!$term) {
+        return 'Non-member';
+    }
+    if (in_array($term['s_status'], ['Cancelled', 'Lapsed', 'Inactive', 'Pending'], true)) {
+        return $term['s_status'];
+    }
+
+    $today = local_day();
+    if ($term['start_date'] && new DateTimeImmutable(substr($term['start_date'], 0, 10)) > $today) {
+        return 'Scheduled';
+    }
+    if (!$term['end_date'] || !valid_day(substr($term['end_date'], 0, 10))) {
+        return 'Lapsed';
+    }
+    $end = new DateTimeImmutable(substr($term['end_date'], 0, 10));
+    $daysRemaining = (int)$today->diff($end)->format('%r%a');
+    if ($daysRemaining >= 0) {
+        return $daysRemaining <= (int)$settings['first_reminder'] ? 'Expiring' : 'Active';
+    }
+    return -$daysRemaining <= (int)$settings['grace_days'] ? 'Grace' : 'Lapsed';
+}
+
+function open_application(mysqli $conn, int $userId): ?array
+{
+    return $conn->execute_query(
+        "SELECT a.*, c.name AS tier
+         FROM membership_application a JOIN membership_category c ON c.category_id = a.m_category_id
+         LEFT JOIN membership_subscription s ON s.application_id = a.application_id
+         WHERE a.user_id = ? AND (a.m_status IN ('Pending','Checked')
+                 OR (a.m_status = 'Approved' AND (s.subscription_id IS NULL OR s.s_status = 'Pending')))
+         ORDER BY a.application_id DESC LIMIT 1",
+        [$userId]
+    )->fetch_assoc();
+}
+
+function allowed_request(array $terms, string $status): ?string
+{
+    if ($terms['pending'] || $terms['future']) {
+        return null;
+    }
+    return match ($status) {
+        'Non-member', 'Cancelled' => 'New',
+        'Active', 'Expiring' => 'Upgrade',
+        'Lapsed' => 'Reactivation',
+        default => null,
+    };
+}
+
+function eligible_tiers(mysqli $conn, string $type, ?array $current): array
+{
+    return array_values(array_filter(active_tiers($conn), static function (array $tier) use ($type, $current): bool {
+        return $type !== 'Upgrade' || (int)$tier['tier_rank'] > (int)$current['tier_rank'];
+    }));
+}
+
+function amount_cents(string $amount): int
+{
+    [$whole, $fraction] = array_pad(explode('.', $amount, 2), 2, '');
+    return (int)$whole * 100 + (int)str_pad($fraction, 2, '0');
+}
+
+function decimal_amount(int $cents): string
+{
+    return intdiv($cents, 100) . '.' . str_pad((string)($cents % 100), 2, '0', STR_PAD_LEFT);
+}
+
+function submit_application(mysqli $conn, int $userId, array $data, ?int $applicationId = null): int
+{
+    $tierId = whole_number(field($data, 'tier_id'), 1, PHP_INT_MAX);
+    $qualification = whole_number(field($data, 'qualification_level'), 0, 3);
+    $years = whole_number(field($data, 'years'), 0, 80);
+    $track = field($data, 'track');
+    $qualificationDetails = field($data, 'qualification_details');
+    $dob = field($data, 'dob');
+    $details = [];
+    foreach (['address' => 255, 'city' => 255, 'phone' => 30, 'profession' => 255] as $key => $limit) {
+        $details[$key] = field($data, $key);
+        if ($details[$key] === '' || mb_strlen($details[$key]) > $limit) {
+            throw new DomainException('Complete your address, city, telephone and profession.');
+        }
+    }
+    $title = field($data, 'title');
+    $organisation = field($data, 'organisation');
+    $gender = field($data, 'gender');
+    if ($tierId === null || $qualification === null || $years === null || !isset(TRACKS[$track]) ||
+        !valid_day($dob) || $dob < '1900-01-01' || $dob > local_day()->format('Y-m-d') ||
+        mb_strlen($qualificationDetails) > 255 || mb_strlen($title) > 100 ||
+        mb_strlen($organisation) > 255 || mb_strlen($gender) > 255) {
+        throw new DomainException('Choose a tier and enter a valid date of birth, qualification and years of experience.');
+    }
+    if ($qualification > 0 && $qualificationDetails === '') {
+        throw new DomainException('Enter the name of your course or qualification and its institution.');
+    }
+
+    return transaction($conn, function () use (
+        $conn, $userId, $tierId, $qualification, $years, $track, $qualificationDetails, $dob,
+        $details, $title, $organisation, $gender, $applicationId
+    ): int {
+        $user = lock_user($conn, $userId);
+        if (!in_array((int)$user['role_id'], [NON_MEMBER, MEMBER], true)) {
+            throw new DomainException('This account cannot apply for membership.');
+        }
+        $member = member_record($conn, $userId);
+        $terms = membership_terms($conn, $member);
+        $type = allowed_request($terms, membership_status($terms['current'], settings($conn)));
+        $existing = open_application($conn, $userId);
+        if (!$type || ($applicationId === null && $existing)) {
+            throw new DomainException('Finish or withdraw your current request before starting another.');
+        }
+        if ($applicationId !== null && (!$existing || (int)$existing['application_id'] !== $applicationId ||
+            $existing['m_status'] !== 'Pending' || $existing['request_type'] !== $type)) {
+            throw new DomainException('This application is no longer available to edit.');
+        }
+
+        $tier = $conn->execute_query(
+            'SELECT * FROM membership_category WHERE category_id = ? AND is_active = 1',
+            [$tierId]
+        )->fetch_assoc();
+        if (!$tier || ($type === 'Upgrade' && (int)$tier['tier_rank'] <= (int)$terms['current']['tier_rank'])) {
+            throw new DomainException('Choose an available tier for this request.');
+        }
+        if (($tier['required_track'] !== 'Any' && $tier['required_track'] !== $track)
+            || $qualification < (int)$tier['min_qualification'] || $years < (int)$tier['min_years']) {
+            throw new DomainException('Your details do not meet the eligibility rules for ' . $tier['name'] .
+                '. ' . $tier['eligibility_notes']);
+        }
+        $sameTier = $existing && (int)$existing['m_category_id'] === $tierId;
+        $keepEvidence = $sameTier && $conn->execute_query(
+            'SELECT doc_id FROM application_documents WHERE application_id = ? AND is_deleted = 0 AND file_content IS NOT NULL LIMIT 1',
+            [$applicationId]
+        )->fetch_assoc();
+        $proof = optional_proof('proof', (bool)$tier['evidence_required'] && !$keepEvidence);
+
+        $annualFee = $tier['new_membership_fee'];
+        $fee = $annualFee;
+        if ($type === 'New' && empty($member['membership_no'])) {
+            $fee = decimal_amount(amount_cents($annualFee) + amount_cents($tier['joining_fee']));
+        } elseif ($type === 'Upgrade') {
+            $currentFee = $terms['current']['annual_fee_snapshot'] ?? $terms['current']['new_membership_fee'];
+            $fee = $tier['upgrade_fee'] ?? decimal_amount(max(0, amount_cents($annualFee) - amount_cents($currentFee)));
+        }
+        if ($sameTier && $existing['quoted_fee'] !== null) {
+            $fee = $existing['quoted_fee'];
+            $annualFee = $existing['annual_fee_snapshot'] ?? $annualFee;
+        }
+
+        $qualificationText = $qualificationDetails ?: QUALIFICATIONS[$qualification];
+        $values = [$qualificationText, $years, $qualification, $track, $title, $dob, $details['address'],
+            $details['city'], $details['phone'], $details['profession'], $organisation, $gender, $fee, $annualFee];
+        if ($applicationId !== null) {
+            $conn->execute_query(
+                "UPDATE membership_application SET m_category_id = ?, eligibility_result = 'Met', qualification = ?,
+                    industry_experience = ?, qualification_level = ?, professional_track = ?, title = ?, dob = ?,
+                    address = ?, city = ?, phone = ?, profession = ?, organisation = ?, gender = ?, quoted_fee = ?,
+                    annual_fee_snapshot = ? WHERE application_id = ?",
+                [$tierId, ...$values, $applicationId]
+            );
+            $id = $applicationId;
+            if ($proof || !$sameTier) {
+                $conn->execute_query('UPDATE application_documents SET is_deleted = 1 WHERE application_id = ? AND is_deleted = 0', [$id]);
+            }
+            audit($conn, $userId, $userId, 'Application edited', 'membership_application', $id, 'Pending', 'Pending');
+        } else {
+            $conn->execute_query(
+                "INSERT INTO membership_application
+                 (member_id, user_id, m_category_id, m_status, submitted_date, request_type, eligibility_result,
+                  qualification, industry_experience, qualification_level, professional_track, title, dob, address,
+                  city, phone, profession, organisation, gender, quoted_fee, annual_fee_snapshot)
+                 VALUES (?, ?, ?, 'Pending', NOW(), ?, 'Met', ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+                [$member['member_id'] ?? null, $userId, $tierId, $type, ...$values]
+            );
+            $id = (int)$conn->insert_id;
+        }
+        if ($proof) {
+            $conn->execute_query(
+                "INSERT INTO application_documents
+                 (application_id, doc_type, file_path, uploaded_date, mime_type, file_content)
+                 VALUES (?, 'Eligibility evidence', ?, NOW(), ?, ?)",
+                [$id, ...$proof]
+            );
+        }
+        if ($applicationId === null) {
+            notify_member($conn, $user, 'application:' . $id . ':submitted', 'Membership application received',
+                "Application #$id for {$tier['name']} was received and is awaiting staff review.",
+                event: 'Member Application Submitted');
+        }
+        return $id;
+    });
+}
+
+function application_record(mysqli $conn, int $id): ?array
+{
+    return $conn->execute_query(
+        'SELECT a.*, u.f_name, u.l_name, u.user_no, u.email, c.name AS tier,
+                CONCAT(checker.f_name, " ", checker.l_name) AS checker_name,
+                CONCAT(manager.f_name, " ", manager.l_name) AS manager_name,
+                s.s_status AS payment_stage, s.subscription_id
+         FROM membership_application a JOIN users u ON u.user_id = a.user_id
+         JOIN membership_category c ON c.category_id = a.m_category_id
+         LEFT JOIN users checker ON checker.user_id = a.checked_by
+         LEFT JOIN users manager ON manager.user_id = a.approved_by
+         LEFT JOIN membership_subscription s ON s.application_id = a.application_id
+         WHERE a.application_id = ?',
+        [$id]
+    )->fetch_assoc();
+}
+
+function decide_application(mysqli $conn, array $account, int $id, string $action, string $notes): void
+{
+    $allowed = ['check' => STAFF, 'approve' => MANAGER, 'reject' => MANAGER];
+    if (($allowed[$action] ?? 0) !== (int)$account['role_id']) {
+        throw new DomainException('Your role cannot make this decision.');
+    }
+    if (mb_strlen($notes) > 255 || ($action === 'reject' && $notes === '')) {
+        throw new DomainException('Enter a reason for rejection of up to 255 characters.');
+    }
+    $app = application_record($conn, $id);
+    if (!$app) {
+        throw new DomainException('Application unavailable.');
+    }
+
+    transaction($conn, function () use ($conn, $account, $id, $action, $notes, $app): void {
+        $user = lock_user($conn, (int)$app['user_id']);
+        $app = application_record($conn, $id);
+        $expected = $action === 'check' ? 'Pending' : 'Checked';
+        if (!$app || $app['m_status'] !== $expected) {
+            throw new DomainException('The application has already moved to another stage.');
+        }
+        $actorId = (int)$account['user_id'];
+        if ($action === 'check') {
+            $status = 'Checked';
+            $conn->execute_query(
+                "UPDATE membership_application SET m_status = 'Checked', checked_by = ?, checked_date = NOW(),
+                    check_notes = ? WHERE application_id = ?",
+                [$actorId, $notes, $id]
+            );
+        } else {
+            $status = $action === 'approve' ? 'Approved' : 'Rejected';
+            if ($action === 'approve') {
+                prepare_approved_subscription($conn, $app, $user);
+            }
+            $conn->execute_query(
+                'UPDATE membership_application SET m_status = ?, approved_by = ?, approved_date = NOW(),
+                    remarks = ? WHERE application_id = ?',
+                [$status, $actorId, $notes, $id]
+            );
+            $body = $action === 'approve'
+                ? "Application #$id was approved. Sign in to see the payment instructions."
+                : "Application #$id was rejected. Reason: $notes";
+            notify_member($conn, $user, 'application:' . $id . ':' . $action, 'Membership application ' . strtolower($status), $body,
+                event: $action === 'approve' ? 'Member Application Approved' : 'Member Application Rejected');
+        }
+        audit($conn, (int)$user['user_id'], $actorId, 'Application ' . strtolower($status),
+            'membership_application', $id, $expected, $status);
+    });
+}
+
+function prepare_approved_subscription(mysqli $conn, array $app, array $user): void
+{
+    $member = member_record($conn, (int)$user['user_id']);
+    $terms = membership_terms($conn, $member);
+    if ($app['quoted_fee'] === null || !$app['dob']) {
+        throw new DomainException('Ask the applicant to submit a new application with complete details.');
+    }
+    $current = $terms['current'];
+    $status = membership_status($current, settings($conn));
+    if (allowed_request($terms, $status) !== $app['request_type']) {
+        throw new DomainException('The applicant’s membership status has changed. Return a decision with the reason.');
+    }
+
+    if (!$member) {
+        $conn->execute_query(
+            'INSERT INTO members (user_id, title, f_name, l_name, dob, address, city, email, profession, organisation, gender, phone)
+             VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)',
+            [
+                $user['user_id'], $app['title'], $user['f_name'], $user['l_name'], $app['dob'], $app['address'],
+                $app['city'], $user['email'], $app['profession'], $app['organisation'], $app['gender'], $app['phone'],
+            ]
+        );
+        $memberId = (int)$conn->insert_id;
+    } else {
+        $memberId = (int)$member['member_id'];
+    }
+
+    $conn->execute_query(
+        "INSERT INTO membership_subscription
+         (member_id, category_id, s_type, s_status, record_created_date, application_id, previous_subscription_id,
+          fee_due, annual_fee_snapshot)
+         VALUES (?, ?, ?, 'Pending', NOW(), ?, ?, ?, ?)",
+        [
+            $memberId, $app['m_category_id'], $app['request_type'], $app['application_id'],
+            $current['subscription_id'] ?? null, $app['quoted_fee'], $app['annual_fee_snapshot'],
+        ]
+    );
+    $conn->execute_query(
+        'UPDATE membership_application SET member_id = ? WHERE application_id = ?',
+        [$memberId, $app['application_id']]
+    );
+}
+
