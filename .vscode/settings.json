@@ -1,3 +1,4 @@
 {
-    "workbench.editor.showTabIndex": true
+  "workbench.editor.showTabIndex": true,
+  "php.validate.executablePath": "C:/xampp/php/php.exe"
 }

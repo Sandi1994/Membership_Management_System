@@ -1,18 +1,11 @@
-
 <?php
 
-if (session_status() === PHP_SESSION_NONE) {
-    session_start();
-}
-
-if (!isset($_SESSION['user_id'])) {
-    header('Location: ../auth/login.php');
-    exit();
-}
-
 require_once __DIR__ . '/../config/config.php';
+require_once __DIR__ . '/../includes/account.php';
+require_once __DIR__ . '/user_store.php';
 
-/* Escape output */
+$viewer = require_account($conn, '../', [MANAGER, STAFF]);
+
 function h($value)
 {
     return htmlspecialchars((string)$value, ENT_QUOTES, 'UTF-8');
@@ -92,83 +85,20 @@ if ($userId < 1 || $userId === $currentUserId) {
 
 
 /* =========================================
-   DEACTIVATE ACCOUNT
-   Manager and Membership Ops
+   SOFT-DELETE ACCOUNT
+   Manager and Membership Staff
 ========================================= */
 
-if ($action === 'soft_delete') {
-
-    $stmt = $conn->prepare(
-        'UPDATE users
-         SET is_deleted = 1,
-             is_active = 0
-         WHERE user_id = ?
-         AND is_deleted = 0'
-    );
-
-    if (!$stmt) {
-        redirect_user_list(false, '', 'action_failed');
+if ($action === 'soft_delete' || $action === 'delete' || $action === 'restore') {
+    $restore = $action === 'restore';
+    try {
+        set_user_active($conn, $viewer, $userId, $restore);
+        redirect_user_list($restore, $restore ? 'restored' : 'soft_deleted');
+    } catch (Throwable $failure) {
+        request_error($failure);
+        redirect_user_list($showDeleted, '', 'action_failed');
     }
-
-    $stmt->bind_param('i', $userId);
-
-    $ok = $stmt->execute();
-    $changed = $stmt->affected_rows;
-
-    $stmt->close();
-
-    if ($ok && $changed === 1) {
-        redirect_user_list(false, 'soft_deleted', '');
-    }
-
-    redirect_user_list(false, '', 'action_failed');
 }
-
-
-/* =========================================
-   REACTIVATE ACCOUNT
-   Manager only
-========================================= */
-
-if ($action === 'restore') {
-
-    if (!$isManager) {
-        header('HTTP/1.1 403 Forbidden');
-        exit('Manager permission required.');
-    }
-
-    $stmt = $conn->prepare(
-        'UPDATE users
-         SET is_deleted = 0,
-             is_active = 1
-         WHERE user_id = ?
-         AND is_deleted = 1'
-    );
-
-    if (!$stmt) {
-        redirect_user_list(true, '', 'action_failed');
-    }
-
-    $stmt->bind_param('i', $userId);
-
-    $ok = $stmt->execute();
-    $changed = $stmt->affected_rows;
-
-    $stmt->close();
-
-    if ($ok && $changed === 1) {
-        redirect_user_list(true, 'restored', '');
-    }
-
-    redirect_user_list(true, '', 'action_failed');
-}
-
-
-/* =========================================
-   PERMANENT DELETE
-   Manager only
-   Active and deactivated users allowed
-========================================= */
 
 if ($action === 'hard_delete') {
 
@@ -207,11 +137,11 @@ if ($action === 'hard_delete') {
     // Consume the token before attempting deletion so it cannot be replayed.
     unset($_SESSION['delete_confirmations'][$userId]);
 
-    // Confirm that the target still exists. Active and deactivated users are allowed.
+    // Permanently delete only after the account has first been soft-deleted.
     $checkStmt = $conn->prepare(
         'SELECT user_id
          FROM users
-         WHERE user_id = ?
+         WHERE user_id = ? AND is_deleted = 1
          LIMIT 1'
     );
 
@@ -231,7 +161,7 @@ if ($action === 'hard_delete') {
     $checkStmt->close();
 
     if (!$user) {
-        redirect_user_list($showDeleted, '', 'invalid_target');
+        redirect_user_list($showDeleted, '', 'must_soft_delete');
     }
 
     // Delete only after Manager, CSRF, target, and one-time modal token checks pass.
@@ -245,7 +175,15 @@ if ($action === 'hard_delete') {
     }
 
     $stmt->bind_param('i', $userId);
-    $ok = $stmt->execute();
+    try {
+        $ok = $stmt->execute();
+    } catch (mysqli_sql_exception $error) {
+        if ($error->getCode() === 1451) {
+            redirect_user_list($showDeleted, '', 'related_records');
+        }
+        error_log($error->getMessage());
+        redirect_user_list($showDeleted, '', 'action_failed');
+    }
     $changed = $stmt->affected_rows;
     $stmt->close();
 

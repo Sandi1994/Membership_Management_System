@@ -1,0 +1,129 @@
+<?php
+
+require_once __DIR__ . '/../config/config.php';
+require_once __DIR__ . '/../includes/account.php';
+require_once __DIR__ . '/../includes/membership.php';
+require_once __DIR__ . '/../includes/workspace.php';
+require_once __DIR__ . '/../includes/application_details.php';
+
+$account = require_account($conn, '../', [MANAGER, STAFF]);
+$role = (int)$account['role_id'];
+$id = whole_number(field($_GET, 'id'), 1, PHP_INT_MAX);
+$error = '';
+
+if (isset($_GET['id'])) {
+    $app = $id ? application_record($conn, $id) : null;
+    if (!$app) {
+        http_response_code(404);
+        exit('Application unavailable.');
+    }
+    if ($_SERVER['REQUEST_METHOD'] === 'POST') {
+        try {
+            check_form_token();
+            decide_application($conn, $account, $id, field($_POST, 'decision'), field($_POST, 'notes'));
+            flash_redirect('review.php?id=' . $id, 'Application decision saved.');
+        } catch (Throwable $failure) {
+            $error = request_error($failure);
+            $app = application_record($conn, $id) ?? $app;
+        }
+    }
+
+    workspace_start('Review application', $account, 'membership_application/review.php');
+    show_error($error);
+    show_application($app, application_files($conn, $id));
+    $canCheck = $role === STAFF && $app['m_status'] === 'Pending';
+    $canDecide = $role === MANAGER && $app['m_status'] === 'Checked';
+    ?>
+    <?php if ($canCheck || $canDecide): ?>
+        <section class="workspace-panel">
+            <h2><?= $canCheck ? 'Staff check' : 'Final manager decision' ?></h2>
+            <?php if ($canCheck): ?>
+                <p class="text-secondary">Check the details and evidence. Use your review notes to flag discrepancies for the manager.</p>
+            <?php endif; ?>
+            <form method="post">
+                <?php csrf_input(); ?>
+                <label for="notes" class="form-label">Review notes<?= $canDecide ? ' (a reason is required to reject)' : '' ?></label>
+                <textarea id="notes" name="notes" class="form-control mb-3" maxlength="255" rows="3"><?= h(field($_POST, 'notes')) ?></textarea>
+                <?php if ($canCheck): ?>
+                    <button class="btn btn-success" type="submit" name="decision" value="check">Complete staff check</button>
+                <?php else: ?>
+                    <button class="btn btn-success" type="submit" name="decision" value="approve">Approve application</button>
+                    <button class="btn btn-outline-danger" type="submit" name="decision" value="reject">Reject application</button>
+                <?php endif; ?>
+            </form>
+        </section>
+    <?php endif; ?>
+    <a class="btn btn-outline-success" href="review.php">Back to applications</a>
+    <?php
+    workspace_end();
+    exit;
+}
+
+$stage = field($_GET, 'stage') ?: ($role === STAFF ? 'Pending' : 'Checked');
+$stages = ['Pending', 'Checked', 'Approved', 'Rejected', 'Withdrawn', 'All'];
+if (!in_array($stage, $stages, true)) {
+    $stage = 'All';
+}
+$search = mb_substr(field($_GET, 'q'), 0, 100);
+$like = '%' . $search . '%';
+$page = whole_number(field($_GET, 'page'), 1, 100000) ?? 1;
+$apps = $conn->execute_query(
+    "SELECT a.application_id, a.m_status, a.request_type, a.submitted_date,
+            CONCAT(u.f_name, ' ', u.l_name) AS applicant, u.user_no, c.name AS tier
+     FROM membership_application a JOIN users u ON u.user_id = a.user_id
+     JOIN membership_category c ON c.category_id = a.m_category_id
+     WHERE (? = 'All' OR a.m_status = ?)
+       AND (CONCAT(u.f_name, ' ', u.l_name) LIKE ? OR CAST(u.user_no AS CHAR) LIKE ?
+            OR CAST(a.application_id AS CHAR) LIKE ?)
+     ORDER BY a.submitted_date DESC, a.application_id DESC LIMIT 51 OFFSET ?",
+    [$stage, $stage, $like, $like, $like, ($page - 1) * 50]
+)->fetch_all(MYSQLI_ASSOC);
+$more = count($apps) > 50;
+
+workspace_start('Membership applications', $account, 'membership_application/review.php');
+?>
+<section class="workspace-panel">
+    <form method="get" class="row g-2 align-items-end mb-3">
+        <div class="col-sm">
+            <label class="form-label" for="q">Name, user number or application number</label>
+            <input id="q" name="q" class="form-control" value="<?= h($search) ?>" maxlength="100">
+        </div>
+        <div class="col-sm-auto">
+            <label class="form-label" for="stage">Status</label>
+            <select class="form-select" name="stage" id="stage">
+                <?php foreach ($stages as $state): ?>
+                    <option <?= $stage === $state ? 'selected' : '' ?>><?= h($state) ?></option>
+                <?php endforeach; ?>
+            </select>
+        </div>
+        <div class="col-sm-auto"><button class="btn btn-success" type="submit">Filter</button></div>
+    </form>
+    <?php if (!$apps): ?><p class="mb-0 text-secondary">No applications match your filters.</p><?php else: ?>
+        <div class="table-responsive">
+            <table class="table">
+                <thead><tr><th>Application</th><th>Applicant</th><th>Type</th><th>Tier</th><th>Submitted</th><th>Status</th></tr></thead>
+                <tbody>
+                    <?php foreach (array_slice($apps, 0, 50) as $app): ?>
+                        <tr>
+                            <td><a href="?id=<?= h($app['application_id']) ?>">#<?= h($app['application_id']) ?></a></td>
+                            <td><?= h($app['applicant']) ?> <span class="small text-secondary"><?= h($app['user_no']) ?></span></td>
+                            <td><?= h($app['request_type']) ?></td><td><?= h($app['tier']) ?></td>
+                            <td><?= h(date_label($app['submitted_date'])) ?></td><td><?php state_badge($app['m_status']); ?></td>
+                        </tr>
+                    <?php endforeach; ?>
+                </tbody>
+            </table>
+        </div>
+    <?php endif; ?>
+    <?php if ($page > 1 || $more): ?>
+        <nav class="mt-3 d-flex gap-2" aria-label="Application pages">
+            <?php foreach (['Previous' => $page - 1, 'Next' => $page + 1] as $label => $number): ?>
+                <?php if ($number > 0 && ($label === 'Previous' || $more)): ?>
+                    <a class="btn btn-outline-success btn-sm" href="?<?= h(http_build_query(['stage' => $stage, 'q' => $search, 'page' => $number])) ?>"><?= h($label) ?></a>
+                <?php endif; ?>
+            <?php endforeach; ?>
+        </nav>
+    <?php endif; ?>
+</section>
+<?php workspace_end(); ?>
+

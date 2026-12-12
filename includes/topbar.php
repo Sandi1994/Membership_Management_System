@@ -28,7 +28,7 @@ if (isset($_SESSION['user_id']) && isset($conn)) {
                FROM users u
                LEFT JOIN members m ON m.user_id = u.user_id
                WHERE u.user_id = ?
-                 AND (u.is_active=0)
+                 AND u.is_active = 1 AND u.is_deleted = 0
                LIMIT 1";
 
     $navStmt = $conn->prepare($navSql);
