@@ -42,7 +42,7 @@ if (isset($_GET['id']) && !$editingApplication) {
     workspace_start('Application details', $account, 'membership_application/application.php');
     show_application($app, application_files($conn, $id));
     ?>
-    <div class="d-flex gap-2 flex-wrap">
+    <div class="application-detail-actions d-flex gap-2 flex-wrap">
         <a class="btn btn-outline-success" href="application.php">My applications</a>
         <?php if ($app['m_status'] === 'Pending'): ?>
             <a class="btn btn-success" href="application_edit.php?id=<?= $id ?>">Edit application</a>
@@ -82,12 +82,16 @@ $prefill = [
     'track' => $lastApplication['professional_track'] ?? '',
     'qualification_level' => $lastApplication['qualification_level'] ?? '',
     'qualification_details' => $lastApplication['qualification'] ?? '',
-    'years' => $lastApplication['industry_experience'] ?? '0',
+    'years' => $lastApplication['industry_experience'] ?? '',
 ];
 if ($editApp) {
     $prefill['tier_id'] = (string)$editApp['m_category_id'];
 }
 $input = $_POST + $prefill + ($editApp ?? []) + ($member ?? []) + $_GET;
+$phoneInput = preg_replace('/\D+/', '', field($input, 'phone'));
+if (strlen($phoneInput) === 11 && str_starts_with($phoneInput, '94')) {
+    $phoneInput = '0' . substr($phoneInput, 2);
+}
 $formAction = $editingApplication ? 'application_edit.php?id=' . $id : 'application.php';
 
 workspace_start($editingApplication ? 'Edit application #' . $id : 'My applications', $account,
@@ -95,23 +99,42 @@ workspace_start($editingApplication ? 'Edit application #' . $id : 'My applicati
 show_error($error);
 ?>
 <?php if (($open || $terms['pending']) && !$editApp): ?>
-    <div class="alert alert-info" role="status">
-        You have a request in progress.
-        <a class="alert-link" href="../memberships/membership_view.php">View its status and available actions.</a>
+    <div class="application-progress-notice" role="status">
+        <span class="application-progress-notice-icon"><i class="bi bi-hourglass-split" aria-hidden="true"></i></span>
+        <div class="application-progress-notice-copy">
+            <strong>Your application is in progress</strong>
+            <p><?= $open ? h($open['tier'] . ' · ' . $open['m_status'] . ' review') : 'A membership request is currently being processed.' ?></p>
+        </div>
+        <a class="btn btn-success" href="<?= $open ? 'application.php?id=' . h($open['application_id']) : '../memberships/membership_view.php' ?>">
+            View request <i class="bi bi-arrow-right ms-1" aria-hidden="true"></i>
+        </a>
     </div>
 <?php elseif ($tiers): ?>
 <div class="application-columns">
     <section class="workspace-panel application-form" aria-labelledby="application-form-title">
-        <div class="workspace-panel-heading">
-            <div>
-                <h2 id="application-form-title"><?= h($editApp ? 'Update your application' : match ($type) {
-                    'Upgrade' => 'Request a membership upgrade',
-                    'Reactivation' => 'Request membership reactivation',
-                    default => 'Apply for membership',
-                }) ?></h2>
-                <p>Staff check your eligibility and supporting evidence before a manager makes a decision.</p>
+        <div class="workspace-panel-heading application-heading">
+            <div class="d-flex align-items-start gap-3">
+                <span class="application-heading-icon"><i class="bi bi-file-earmark-person" aria-hidden="true"></i></span>
+                <div>
+                    <span class="application-kicker">MEMBERSHIP REQUEST</span>
+                    <h2 id="application-form-title"><?= h($editApp ? 'Update your application' : match ($type) {
+                        'Upgrade' => 'Request a membership upgrade',
+                        'Reactivation' => 'Request membership reactivation',
+                        default => 'Apply for membership',
+                    }) ?></h2>
+                    <p>Match your experience to a tier, then send the details needed for a clear review.</p>
+                </div>
             </div>
-            <a class="btn btn-sm btn-outline-success" href="#application-history">Application history</a>
+            <a class="btn btn-sm btn-outline-success" href="#application-history"><i class="bi bi-clock-history me-1" aria-hidden="true"></i> Application history</a>
+        </div>
+        <div class="application-progress" aria-label="Application steps">
+            <div class="application-progress-step is-current"><span>01</span><div><strong>Choose your tier</strong><small>Check the entry requirements</small></div></div>
+            <div class="application-progress-line" aria-hidden="true"></div>
+            <div class="application-progress-step"><span>02</span><div><strong>Your details</strong><small>Tell us about your background</small></div></div>
+            <div class="application-progress-line" aria-hidden="true"></div>
+            <div class="application-progress-step"><span>03</span><div><strong>Evidence</strong><small>Add supporting documents</small></div></div>
+            <div class="application-progress-line" aria-hidden="true"></div>
+            <div class="application-progress-step"><span>04</span><div><strong>Review &amp; submit</strong><small>Send your application</small></div></div>
         </div>
         <form method="post" action="<?= h($formAction) ?>" enctype="multipart/form-data">
             <?php csrf_input(); ?>
@@ -127,14 +150,18 @@ show_error($error);
                             <option value="">Choose a tier</option>
                             <?php foreach ($tiers as $tier): ?>
                                 <option value="<?= h($tier['category_id']) ?>"
+                                    data-required-track="<?= h($tier['required_track']) ?>"
+                                    data-min-qualification="<?= (int)$tier['min_qualification'] ?>"
+                                    data-min-years="<?= (int)$tier['min_years'] ?>"
                                     <?= field($input, 'tier_id') === (string)$tier['category_id'] ? 'selected' : '' ?>>
                                     <?= h($tier['name']) ?>
                                 </option>
                             <?php endforeach; ?>
                         </select>
+                        <div class="application-filter-status" id="tier-filter-status" aria-live="polite">Choose your background and qualification to narrow the tier list.</div>
                     </div>
                     <div class="col-md-6">
-                        <label for="track" class="form-label">Professional background</label>
+                            <label for="track" class="form-label">Professional background</label>
                         <select name="track" id="track" class="form-select" required>
                             <option value="">Choose your background</option>
                             <?php foreach (TRACKS as $key => $label): ?>
@@ -152,6 +179,7 @@ show_error($error);
                                 </option>
                             <?php endforeach; ?>
                         </select>
+                        <div class="application-filter-status" id="qualification-filter-status" aria-live="polite">Choose a background to see qualification levels accepted by its available tiers.</div>
                     </div>
                     <div class="col-md-6">
                         <label for="years" class="form-label">Years of relevant experience</label>
@@ -183,9 +211,20 @@ show_error($error);
                     ] as $name => [$label, $limit, $required, $inputType, $autocomplete]): ?>
                         <div class="col-md-6">
                             <label for="<?= h($name) ?>" class="form-label"><?= h($label) ?></label>
-                            <input type="<?= h($inputType) ?>" id="<?= h($name) ?>" name="<?= h($name) ?>" class="form-control"
-                                   value="<?= h(field($input, $name)) ?>" maxlength="<?= h($limit) ?>" autocomplete="<?= h($autocomplete) ?>"
-                                   <?= $required ? 'required' : '' ?>>
+                            <?php if ($name === 'phone'): ?>
+                                <div class="input-group application-phone-group">
+                                    <span class="input-group-text" aria-hidden="true">+94</span>
+                                    <input type="tel" inputmode="numeric" id="phone" name="phone" class="form-control"
+                                           value="<?= h($phoneInput) ?>" maxlength="10" pattern="0[0-9]{9}" placeholder="0712345678"
+                                           title="Enter a Sri Lankan telephone number as 10 digits starting with 0, for example 0712345678."
+                                           autocomplete="tel-national" aria-describedby="phone-help" required>
+                                </div>
+                                <div class="form-text" id="phone-help">Enter 10 local digits starting with 0. The +94 country code is shown separately.</div>
+                            <?php else: ?>
+                                <input type="<?= h($inputType) ?>" id="<?= h($name) ?>" name="<?= h($name) ?>" class="form-control"
+                                       value="<?= h(field($input, $name)) ?>" maxlength="<?= h($limit) ?>" autocomplete="<?= h($autocomplete) ?>"
+                                       <?= $required ? 'required' : '' ?>>
+                            <?php endif; ?>
                         </div>
                     <?php endforeach; ?>
 
@@ -220,21 +259,42 @@ show_error($error);
                 </div>
             </div>
         </div>
-        <?php $chosenTier = field($input, 'tier_id') ?: (string)$tiers[0]['category_id']; ?>
+        <div class="tier-guide-art" aria-hidden="true">
+            <svg viewBox="0 0 360 150" role="presentation" focusable="false">
+                <circle class="tier-art-orbit" cx="288" cy="28" r="76" />
+                <circle class="tier-art-orbit tier-art-orbit-two" cx="288" cy="28" r="54" />
+                <rect class="tier-art-card" x="30" y="24" width="206" height="108" rx="16" />
+                <rect class="tier-art-top" x="30" y="24" width="206" height="21" rx="16" />
+                <circle class="tier-art-avatar" cx="74" cy="83" r="20" />
+                <path class="tier-art-person" d="M45 119c3-17 13-25 29-25s26 8 29 25" />
+                <path class="tier-art-line" d="M117 72h84M117 88h67M117 104h51" />
+                <circle class="tier-art-medal-ring" cx="251" cy="99" r="29" />
+                <path class="tier-art-medal" d="M251 81l5 7 9 1-4 8 2 9-9-2-8 4-1-9-6-6 8-4z" />
+                <path class="tier-art-spark" d="M317 97v16m-8-8h16M277 121v11m-5-5h10" />
+            </svg>
+            <span>Membership at a glance</span>
+        </div>
+        <?php $chosenTier = field($input, 'tier_id'); ?>
+        <div class="application-guide-empty" id="application-guide-empty"<?= $chosenTier !== '' ? ' hidden' : '' ?>>
+            <span class="workspace-icon workspace-icon-gold"><i class="bi bi-hand-index-thumb" aria-hidden="true"></i></span>
+            <strong>Choose a membership tier</strong>
+            <p>The selected tier’s fees and requirements will appear here.</p>
+        </div>
         <?php foreach ($tiers as $tier): ?>
-            <details name="application-tiers" id="application-tier-<?= (int)$tier['category_id'] ?>" <?= $chosenTier === (string)$tier['category_id'] ? 'open' : '' ?>>
-                <summary><?= h($tier['name']) ?></summary>
-                <div>
-                    <dl class="mb-2">
-                        <dt><?= $type === 'Upgrade' ? 'New membership fee' : 'Membership fee' ?></dt>
-                        <dd><?= h(money($tier['new_membership_fee'])) ?></dd>
-                        <?php if ($type === 'New'): ?>
-                            <dt>Joining fee</dt><dd><?= h(money($tier['joining_fee'])) ?></dd>
-                        <?php endif; ?>
+            <?php $tierIsChosen = $chosenTier === (string)$tier['category_id']; ?>
+            <details class="application-tier-guide" id="application-tier-<?= (int)$tier['category_id'] ?>"
+                     data-application-tier="<?= (int)$tier['category_id'] ?>" <?= $tierIsChosen ? 'open' : 'hidden' ?>>
+                <summary><span class="workspace-icon workspace-icon-gold"><i class="bi bi-award" aria-hidden="true"></i></span><span><?= h($tier['name']) ?></span></summary>
+                <div class="application-tier-guide-body">
+                    <dl class="application-tier-price">
+                        <div><dt><?= $type === 'Upgrade' ? 'New membership fee' : 'Membership fee' ?></dt><dd><?= h(money($tier['new_membership_fee'])) ?></dd></div>
+                        <?php if ($type === 'New'): ?><div><dt>Joining fee</dt><dd><?= h(money($tier['joining_fee'])) ?></dd></div><?php endif; ?>
+                        <div><dt>Renewal fee</dt><dd><?= h(money($tier['renewal_fee'])) ?></dd></div>
+                        <div><dt>Upgrade fee</dt><dd><?= $tier['upgrade_fee'] === null ? 'Fee difference' : h(money($tier['upgrade_fee'])) ?></dd></div>
                     </dl>
-                    <?php if ($tier['eligibility_notes'] !== ''): ?><p class="small text-secondary mb-2"><?= h($tier['eligibility_notes']) ?></p><?php endif; ?>
+                    <?php if ($tier['eligibility_notes'] !== ''): ?><p class="application-tier-notes"><?= h($tier['eligibility_notes']) ?></p><?php endif; ?>
                     <span class="state <?= $tier['evidence_required'] ? 'state-warning' : 'state-neutral' ?>">
-                        <?= $tier['evidence_required'] ? 'Evidence required' : 'Evidence optional' ?>
+                        <?= $tier['evidence_required'] ? 'Supporting evidence required' : 'Supporting evidence optional' ?>
                     </span>
                 </div>
             </details>
@@ -246,10 +306,89 @@ show_error($error);
     </aside>
 </div>
 <script>
-document.getElementById('tier_id').addEventListener('change', event => {
-    const tier = document.getElementById('application-tier-' + event.target.value);
-    if (tier) tier.open = true;
-});
+(() => {
+    const phoneInput = document.getElementById('phone');
+    phoneInput.addEventListener('input', () => {
+        phoneInput.value = phoneInput.value.replace(/\D/g, '').slice(0, 10);
+    });
+    const select = document.getElementById('tier_id');
+    const guides = [...document.querySelectorAll('[data-application-tier]')];
+    const empty = document.getElementById('application-guide-empty');
+    const track = document.getElementById('track');
+    const qualification = document.getElementById('qualification_level');
+    const years = document.getElementById('years');
+    const filterStatus = document.getElementById('tier-filter-status');
+    const tierOptions = [...select.options].filter(option => option.value !== '');
+    const qualificationFilterStatus = document.getElementById('qualification-filter-status');
+    const qualificationOptions = [...qualification.options].filter(option => option.value !== '');
+    function filterQualificationChoices() {
+        const trackValue = track.value;
+        const compatibleTiers = tierOptions.filter(option =>
+            !trackValue || option.dataset.requiredTrack === 'Any' || option.dataset.requiredTrack === trackValue
+        );
+        let visibleCount = 0;
+        for (const option of qualificationOptions) {
+            const eligible = !trackValue || compatibleTiers.some(tier =>
+                Number(option.value) >= Number(tier.dataset.minQualification)
+            );
+            option.hidden = !eligible;
+            option.disabled = !eligible;
+            if (eligible) visibleCount++;
+        }
+        if (qualification.value && qualification.selectedOptions[0]?.disabled) qualification.value = '';
+        qualificationFilterStatus.textContent = !trackValue
+            ? 'Choose a background to see qualification levels accepted by its available tiers.'
+            : visibleCount
+                ? `${visibleCount} qualification level${visibleCount === 1 ? '' : 's'} can meet at least one available tier for this background.`
+                : 'No qualification levels are currently available for tiers matching this background.';
+    }
+    function filterTierChoices() {
+        const trackValue = track.value;
+        const qualificationValue = qualification.value;
+        const yearsValue = years.value;
+        const answersComplete = trackValue !== '' && qualificationValue !== '' && yearsValue !== '';
+        const currentValue = select.value;
+        let visibleCount = 0;
+        for (const option of tierOptions) {
+            const trackMatches = option.dataset.requiredTrack === 'Any' || option.dataset.requiredTrack === trackValue;
+            const qualificationMatches = Number(qualificationValue) >= Number(option.dataset.minQualification);
+            const yearsMatches = Number(yearsValue) >= Number(option.dataset.minYears);
+            const eligible = !answersComplete || (trackMatches && qualificationMatches && yearsMatches);
+            option.hidden = !eligible;
+            option.disabled = !eligible;
+            if (eligible) visibleCount++;
+        }
+        if (currentValue && select.selectedOptions[0]?.disabled) select.value = '';
+        filterStatus.textContent = !answersComplete
+            ? `Showing all ${visibleCount} available tiers. Enter your background, qualification, and experience to filter by eligibility.`
+            : visibleCount
+                ? `${visibleCount} tier${visibleCount === 1 ? '' : 's'} match the eligibility details entered.`
+                : 'No tiers match these details yet. Review your background, qualification, and experience.';
+    }
+    function filterTierGuide() {
+        const selectedId = select.value;
+        let shown = false;
+        for (const guide of guides) {
+            const selected = selectedId !== '' && guide.dataset.applicationTier === selectedId;
+            guide.hidden = !selected;
+            guide.open = selected;
+            shown ||= selected;
+        }
+        empty.hidden = shown;
+    }
+    function refreshEligibilityFilters() {
+        filterQualificationChoices();
+        filterTierChoices();
+        filterTierGuide();
+    }
+    for (const field of [track, qualification, years]) {
+        field.addEventListener('input', refreshEligibilityFilters);
+        field.addEventListener('change', refreshEligibilityFilters);
+    }
+    refreshEligibilityFilters();
+    select.addEventListener('change', filterTierGuide);
+    filterTierGuide();
+})();
 </script>
 <?php else: ?>
     <div class="workspace-panel">
@@ -260,25 +399,30 @@ document.getElementById('tier_id').addEventListener('change', event => {
 
 <section class="workspace-panel application-history" aria-labelledby="application-history">
     <div class="workspace-panel-heading">
-        <h2 id="application-history">Application history</h2>
+        <div class="application-history-heading">
+            <span class="application-history-heading-icon"><i class="bi bi-clock-history" aria-hidden="true"></i></span>
+            <div><h2 id="application-history">Application history</h2><p>Previous and current membership requests.</p></div>
+        </div>
+        <span class="application-history-count"><?= count($applications) ?> <?= count($applications) === 1 ? 'request' : 'requests' ?></span>
         <?php if ($editApp): ?><a class="btn btn-sm btn-outline-success" href="application.php">Back to my applications</a><?php endif; ?>
     </div>
     <?php if (!$applications): ?>
-        <div class="workspace-empty">
-            <i class="bi bi-inbox" aria-hidden="true"></i>
-            <p>You have no submitted applications.</p>
+        <div class="application-history-empty">
+            <span><i class="bi bi-inbox" aria-hidden="true"></i></span>
+            <strong>No applications yet</strong>
+            <p>Submitted membership requests will appear here.</p>
         </div>
     <?php else: ?>
-        <ul class="dashboard-activity">
+        <ul class="application-history-list">
             <?php foreach ($applications as $row): ?>
-                <li><a href="application.php?id=<?= h($row['application_id']) ?>">
-                    <span class="workspace-icon"><i class="bi bi-file-earmark-text" aria-hidden="true"></i></span>
-                    <span class="dashboard-activity-main">
-                        <span class="dashboard-activity-title"><?= h($row['tier']) ?></span>
-                        <span class="dashboard-activity-meta">#<?= h($row['application_id']) ?> · <?= h($row['request_type']) ?> · <?= h(date_label($row['submitted_date'])) ?></span>
+                <li><a class="application-history-item" href="application.php?id=<?= h($row['application_id']) ?>">
+                    <span class="application-history-file-icon"><i class="bi bi-file-earmark-text" aria-hidden="true"></i></span>
+                    <span class="application-history-copy">
+                        <strong><?= h($row['tier']) ?></strong>
+                        <small>Application #<?= h($row['application_id']) ?> <span>·</span> <?= h($row['request_type']) ?> <span>·</span> Submitted <?= h(date_label($row['submitted_date'])) ?></small>
                     </span>
-                    <?php state_badge($row['m_status']); ?>
-                    <i class="bi bi-chevron-right" aria-hidden="true"></i>
+                    <span class="application-history-status"><small>Status</small><?php state_badge($row['m_status']); ?></span>
+                    <span class="application-history-arrow"><i class="bi bi-arrow-up-right" aria-hidden="true"></i></span>
                 </a></li>
             <?php endforeach; ?>
         </ul>

@@ -8,9 +8,9 @@ function workspace_assets(string $baseUrl): void
     ?>
     <link href="<?= h($baseUrl) ?>assets/css/bootstrap.min.css" rel="stylesheet">
     <link href="<?= h($baseUrl) ?>assets/css/icons.css" rel="stylesheet">
-    <link href="<?= h($baseUrl) ?>assets/css/workspace.css" rel="stylesheet">
+    <link href="<?= h($baseUrl) ?>assets/css/workspace.css?v=<?= (int)filemtime(__DIR__ . '/../assets/css/workspace.css') ?>" rel="stylesheet">
     <script src="<?= h($baseUrl) ?>assets/js/bootstrap.bundle.min.js" defer></script>
-    <script src="<?= h($baseUrl) ?>assets/js/forms.js" defer></script>
+    <script src="<?= h($baseUrl) ?>assets/js/forms.js?v=20261213-no-required-note" defer></script>
     <?php
 }
 
@@ -19,7 +19,7 @@ function workspace_header(?array $account, string $current, string $baseUrl, boo
     $role = (int)($account['role_id'] ?? 0);
     $manager = $role === MANAGER;
     $office = $manager || $role === STAFF;
-    $tiers = ['Membership tiers', 'award', 'membership_tier/category_list.php'];
+    $tiers = ['Membership tiers', 'award', 'membership_tier/category_view.php'];
     if (!$account || $publicPage) {
         $navigation = [
             ['Home', 'house', 'index.php'],
@@ -62,10 +62,10 @@ function workspace_header(?array $account, string $current, string $baseUrl, boo
             ];
             if ($manager) {
                 $operations[] = ['Email templates', 'envelope', 'email__templates/template_list.php'];
-                $operations[] = ['Audit log', 'journal-check', 'audit_logs/audit_list.php'];
+                $operations[] = ['Audit log', 'journal-check', 'audit_logs/audit_view.php'];
                 $operations[] = ['Settings', 'sliders', 'admin/settings.php'];
             }
-            $navigation[] = ['User accounts', 'people', 'user/user_find.php'];
+            $navigation[] = ['User accounts', 'people', 'user/user_view.php'];
             $navigation[] = ['Operations', 'gear', $operations];
         } else {
             $navigation[] = ['My profile', 'person-circle', 'my_profile.php'];
@@ -86,7 +86,7 @@ function workspace_header(?array $account, string $current, string $baseUrl, boo
         <div class="container workspace-shell">
             <a class="navbar-brand workspace-brand" href="<?= h($baseUrl) ?><?= $account && !$publicPage ? 'dashboard.php' : 'index.php' ?>">
                 <span class="workspace-brand-icon"><i class="bi bi-mortarboard-fill" aria-hidden="true"></i></span>
-                <span>Membership System</span>
+                <span>MemberConnect</span>
             </a>
             <button type="button" class="navbar-toggler" data-bs-toggle="collapse" data-bs-target="#workspace-navigation"
                     aria-controls="workspace-navigation" aria-expanded="false" aria-label="Toggle navigation">
@@ -129,33 +129,27 @@ function workspace_header(?array $account, string $current, string $baseUrl, boo
                             <ul class="dropdown-menu dropdown-menu-end">
                                 <li class="dropdown-header">
                                     <?= h($roleLabel) ?>
-                                    <?php if ($publicPage): ?>
-                                        <span class="d-block">User no. <?= h($account['user_no'] ?? '—') ?></span>
-                                        <?php if (!empty($account['membership_no'])): ?><span class="d-block">Membership no. <?= h($account['membership_no']) ?></span><?php endif; ?>
-                                        <span class="d-block text-break"><?= h($account['email']) ?></span>
+                                    <span class="d-block mt-2">User no. <?= h($account['user_no'] ?? '—') ?></span>
+                                    <?php if (!empty($account['membership_no'])): ?>
+                                        <span class="d-block">Membership no. <?= h($account['membership_no']) ?></span>
                                     <?php endif; ?>
+                                    <span class="d-block text-break"><?= h($account['email'] ?? '') ?></span>
                                 </li>
                                 <?php if ($publicPage): ?>
                                     <li><a class="dropdown-item" href="<?= h($baseUrl) ?>dashboard.php">
                                         <i class="bi bi-grid-1x2" aria-hidden="true"></i> Dashboard
                                     </a></li>
-                                <?php else: ?>
-                                    <li><a class="dropdown-item" href="<?= h($baseUrl) ?>index.php">
-                                        <i class="bi bi-house" aria-hidden="true"></i> Public website
-                                    </a></li>
                                 <?php endif; ?>
-                                <?php if ($office || $publicPage): ?>
-                                    <li><a class="dropdown-item<?= $current === 'my_profile.php' ? ' active' : '' ?>" href="<?= h($baseUrl) ?>my_profile.php">
-                                        <i class="bi bi-person-circle" aria-hidden="true"></i> My profile
-                                    </a></li>
-                                <?php endif; ?>
+                                <li><a class="dropdown-item<?= $current === 'my_profile.php' ? ' active' : '' ?>" href="<?= h($baseUrl) ?>my_profile.php">
+                                    <i class="bi bi-person-circle" aria-hidden="true"></i> My profile
+                                </a></li>
                                 <li><a class="dropdown-item" href="<?= h($baseUrl) ?>auth/logout.php">
                                     <i class="bi bi-box-arrow-right" aria-hidden="true"></i> Sign out
                                 </a></li>
                             </ul>
                         </div>
                     <?php else: ?>
-                        <a class="btn btn-outline-success btn-sm" href="<?= h($baseUrl) ?>auth/login.php">Sign in</a>
+                        <a class="btn btn-sm workspace-signin" href="<?= h($baseUrl) ?>auth/login.php">Sign in</a>
                         <a class="btn btn-success btn-sm" href="<?= h($baseUrl) ?>auth/register.php">Register</a>
                     <?php endif; ?>
                 </div>
@@ -167,7 +161,7 @@ function workspace_header(?array $account, string $current, string $baseUrl, boo
 }
 
 function workspace_start(string $title, ?array $account, string $current, string $baseUrl = '../',
-    string $description = '', bool $showHeading = true): void
+    string $description = '', bool $showHeading = true, string $bodyClass = ''): void
 {
     $message = $_SESSION['membership_message'] ?? '';
     unset($_SESSION['membership_message']);
@@ -178,10 +172,10 @@ function workspace_start(string $title, ?array $account, string $current, string
 <head>
     <meta charset="utf-8">
     <meta name="viewport" content="width=device-width, initial-scale=1">
-    <title><?= h($title) ?> | Membership System</title>
+    <title><?= h($title) ?> | MemberConnect</title>
     <?php workspace_assets($baseUrl); ?>
 </head>
-<body class="workspace-body<?= $dashboardPage ? ' dashboard-body' : '' ?>">
+<body class="workspace-body<?= $dashboardPage ? ' dashboard-body' : '' ?><?= $bodyClass !== '' ? ' ' . h($bodyClass) : '' ?>">
 <?php workspace_header($account, $current, $baseUrl); ?>
 <main class="<?= $dashboardPage ? 'container-fluid dashboard-main' : 'container workspace-shell workspace-main' ?>" id="workspace-main" tabindex="-1">
     <?php if ($showHeading): ?>

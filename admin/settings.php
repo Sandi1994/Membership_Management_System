@@ -67,7 +67,7 @@ $rules = settings($conn);
 workspace_start('Membership settings', $account, 'admin/settings.php');
 show_error($error);
 ?>
-<p><a class="btn btn-outline-success" href="../membership_tier/category_list.php">Manage membership categories</a></p>
+<p><a class="btn btn-outline-success" href="../membership_tier/category_view.php">Manage membership categories</a></p>
 <section class="workspace-panel" id="schedule">
     <h2>Renewal schedule</h2>
     <p class="text-secondary">Reminder days are counted before expiry. Members become Expiring at the first reminder threshold.</p>
@@ -86,7 +86,7 @@ show_error($error);
 </section>
 <section class="workspace-panel" id="accounts">
     <h2>Account roles</h2>
-    <p class="text-secondary">Find a user number in the <a href="../user/user_find.php">user directory</a>. Assign staff roles to separate staff accounts.</p>
+    <p class="text-secondary">Find a user number in the <a href="../user/user_view.php">user directory</a>. Assign staff roles to separate staff accounts.</p>
     <form method="post" action="settings.php#accounts" class="row g-3 align-items-end">
         <?php csrf_input(); ?>
         <div class="col-sm">

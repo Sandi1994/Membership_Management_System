@@ -57,7 +57,7 @@ $account = $registrationSuccess ? current_account($conn) : null;
     <meta name="viewport"
           content="width=device-width, initial-scale=1.0">
 
-    <title>Create Account | Membership Portal</title>
+    <title>Create Account | MemberConnect</title>
 
     <link rel="stylesheet" href="../assets/css/bootstrap.min.css">
     <link rel="stylesheet" href="../assets/css/icons.css">
@@ -65,7 +65,7 @@ $account = $registrationSuccess ? current_account($conn) : null;
     <!-- Custom CSS -->
     <link rel="stylesheet"
           href="../assets/css/style.css">
-    <script src="../assets/js/forms.js" defer></script>
+    <script src="../assets/js/forms.js?v=20261213-no-required-note" defer></script>
 
     <style>
 
@@ -438,7 +438,7 @@ $account = $registrationSuccess ? current_account($conn) : null;
                 <!-- REGISTER BUTTON -->
 
                 <button type="submit"
-                        class="btn btn-success w-100 mt-2">
+                        class="btn btn-register-submit w-100 mt-2">
 
                     Create Account
 
@@ -451,9 +451,9 @@ $account = $registrationSuccess ? current_account($conn) : null;
 
 
             <div class="register-link"><p>Already have an account? <a href="login.php">Sign In</a></p></div>
-            <div class="secure-note"><i class="bi bi-shield-check" aria-hidden="true"></i> Secure Membership Portal</div>
+            <div class="secure-note"><i class="bi bi-shield-check" aria-hidden="true"></i> Secure MemberConnect Portal</div>
         </div>
-        <footer class="login-footer">© 2026 Membership and Subscription Management System. All rights reserved.</footer>
+        <footer class="login-footer">© <?= date('Y') ?> MemberConnect. All rights reserved.</footer>
     </section>
     <section class="welcome-section" aria-label="Membership portal welcome">
         <div class="welcome-decoration decoration-one"></div><div class="welcome-decoration decoration-two"></div>

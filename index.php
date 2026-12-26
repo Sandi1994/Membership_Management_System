@@ -22,11 +22,11 @@ $canApply = $isLoggedIn && in_array((int)$accountUser['role_id'], [NON_MEMBER, M
 <head>
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1">
-    <title>Membership Management System</title>
+    <title>MemberConnect | Professional Membership Portal</title>
     <?php workspace_assets(''); ?>
     <link rel="stylesheet" href="assets/css/style.css">
 </head>
-<body class="workspace-body">
+<body class="workspace-body public-home">
 <?php workspace_header($accountUser, 'index.php', '', publicPage: true); ?>
 <main id="workspace-main" tabindex="-1">
 <!-- Hero Section -->
@@ -38,7 +38,7 @@ $canApply = $isLoggedIn && in_array((int)$accountUser['role_id'], [NON_MEMBER, M
 
                 <span class="hero-label">
                     <i class="bi bi-stars me-2"></i>
-                    Membership & Subscription Management
+                    MEMBERCONNECT · PROFESSIONAL COMMUNITY
                 </span>
 
                 <h1 class="hero-title mt-4">
@@ -47,9 +47,8 @@ $canApply = $isLoggedIn && in_array((int)$accountUser['role_id'], [NON_MEMBER, M
                 </h1>
 
                 <p class="hero-description mt-3">
-                    Join a professional community dedicated to knowledge,
-                    development and excellence in the finance industry.
-                    Manage your membership journey with ease.
+                    Find a membership path that fits your experience, apply
+                    online and keep membership details together in one place.
                 </p>
 
                 <div class="d-flex flex-wrap gap-3 mt-4">
@@ -134,9 +133,8 @@ $canApply = $isLoggedIn && in_array((int)$accountUser['role_id'], [NON_MEMBER, M
                 <h3>A Community for Professional Excellence</h3>
 
                 <p>
-                    The Membership and Subscription Management System
-                    provides a convenient way to register, apply for
-                    membership, manage subscriptions and track payments.
+                    MemberConnect provides a convenient way to register,
+                    apply for membership, manage subscriptions and track payments.
                 </p>
 
                 <p>
@@ -165,7 +163,7 @@ $canApply = $isLoggedIn && in_array((int)$accountUser['role_id'], [NON_MEMBER, M
             <span class="section-label">MEMBERSHIP</span>
 
             <h2>Find Your Membership Category</h2>
-            <a class="d-inline-block mt-2" href="membership_tier/category_list.php">Browse categories and fees</a>
+            <a class="d-inline-block mt-2" href="membership_tier/category_view.php">Browse categories and fees</a>
 
             <p>
                 Explore the available membership categories
@@ -293,12 +291,11 @@ $canApply = $isLoggedIn && in_array((int)$accountUser['role_id'], [NON_MEMBER, M
             <div class="col-md-6">
                 <h5>
                     <i class="bi bi-mortarboard-fill me-2"></i>
-                    Membership System
+                    MemberConnect
                 </h5>
 
                 <p>
-                    Simplifying membership and subscription
-                    management for finance professionals.
+                    Membership applications, subscriptions and payments in one place.
                 </p>
             </div>
 
@@ -330,7 +327,7 @@ $canApply = $isLoggedIn && in_array((int)$accountUser['role_id'], [NON_MEMBER, M
         <div class="text-center footer-bottom">
             <p>
                 &copy; <?php echo date('Y'); ?>
-                Membership and Subscription Management System.
+                MemberConnect Professional Membership Portal.
                 All rights reserved.
             </p>
         </div>
