@@ -27,7 +27,7 @@ if (isset($_GET['user_no'])) {
 }
 
 if ($userNo < 1) {
-    header('Location: user_find.php?error=invalid_target');
+    header('Location: user_view.php?error=invalid_target');
     exit();
 }
 
@@ -60,7 +60,7 @@ $user = $result ? $result->fetch_assoc() : null;
 $stmt->close();
 
 if (!$user) {
-    header('Location: user_find.php?error=invalid_target');
+    header('Location: user_view.php?error=invalid_target');
     exit();
 }
 
@@ -68,7 +68,7 @@ $userId = (int)$user['user_id'];
 
 // Prevent editing the currently signed-in account through User Find.
 if ($userId === (int)$_SESSION['user_id']) {
-    header('Location: user_find.php?error=invalid_target');
+    header('Location: user_view.php?error=invalid_target');
     exit();
 }
 
@@ -179,7 +179,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
 // Keep user_no in the URL for both Back and form submission.
 $backUrl = 'user_view.php?user_no=' . urlencode((string)$userNo);
 $editUrl = 'user_edit.php?user_no=' . urlencode((string)$userNo);
-workspace_start('Edit user account', $viewer, 'user/user_find.php', description: 'Update the name and email address on this account.');
+workspace_start('Edit user account', $viewer, 'user/user_view.php', description: 'Update the name and email address on this account.');
 ?>
     <section class="workspace-panel">
         <div class="mb-4">

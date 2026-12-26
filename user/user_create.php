@@ -27,7 +27,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
             ? 'This email address is already registered.' : request_error($failure);
     }
 }
-workspace_start('Create user account', $account, 'user/user_find.php');
+workspace_start('Create user account', $account, 'user/user_view.php');
 show_error($error);
 ?>
 <section class="workspace-panel">
@@ -57,6 +57,6 @@ show_error($error);
         <div class="col-12"><button class="btn btn-success" type="submit">Create account</button></div>
     </form>
 </section>
-<a class="btn btn-outline-success" href="user_find.php">Back to user directory</a>
+<a class="btn btn-outline-success" href="user_view.php">Back to user directory</a>
 <?php workspace_end(); ?>
 

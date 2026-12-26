@@ -13,14 +13,19 @@ function current_account(mysqli $conn): ?array
 
     $userId = (int)($_SESSION['user_id'] ?? 0);
     return $userId ? $conn->execute_query(
-        'SELECT user_id, user_no, f_name, l_name, email, role_id
-         FROM users WHERE user_id = ? AND is_active = 1 AND is_deleted = 0',
+        'SELECT u.user_id, u.user_no, u.f_name, u.l_name, u.email, u.role_id, m.membership_no
+         FROM users u LEFT JOIN members m ON m.user_id = u.user_id
+         WHERE u.user_id = ? AND u.is_active = 1 AND u.is_deleted = 0',
         [$userId]
     )->fetch_assoc() : null;
 }
 
 function require_account(mysqli $conn, string $baseUrl, array $roles = []): array
 {
+    header('Cache-Control: private, no-store, no-cache, must-revalidate, max-age=0');
+    header('Pragma: no-cache');
+    header('Expires: 0');
+
     $account = current_account($conn);
     if (!$account) {
         $_SESSION = [];

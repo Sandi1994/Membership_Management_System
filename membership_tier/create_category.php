@@ -1,38 +1,36 @@
 <?php
 
-require_once __DIR__ . '/category_store.php';
+require_once __DIR__ . '/../config/config.php';
 require_once __DIR__ . '/../includes/workspace.php';
+require_once __DIR__ . '/../includes/membership.php';
 
 $manager = require_account($conn, '../', [MANAGER]);
-$editingCategory = $editingCategory ?? false;
 $categoryNo = null;
-$category = ['is_active' => '1'];
-if ($editingCategory) {
-    $categoryNo = whole_number(field($_GET, 'category_no'), 1, PHP_INT_MAX);
-    $category = $categoryNo ? category_by_number($conn, $categoryNo) : null;
-    if (!$category) {
-        http_response_code(404);
-        exit('Category unavailable.');
-    }
-}
-
+$form = [
+    'is_active' => '1',
+    'required_track' => 'Any',
+    'min_qualification' => '0',
+    'min_years' => '0',
+    'tier_rank' => '0',
+];
 $error = '';
 if ($_SERVER['REQUEST_METHOD'] === 'POST') {
+    $form = array_filter($_POST, 'is_string');
     try {
         check_form_token();
-        $savedNo = save_category($conn, (int)$manager['user_id'], $_POST, $categoryNo);
-        flash_redirect('category_view.php?category_no=' . $savedNo, 'Category saved.');
+        $savedNo = save_category($conn, (int)$manager['user_id'], $_POST);
+        flash_redirect('category_view.php?category_no=' . $savedNo, 'Category created and set to Active.');
     } catch (mysqli_sql_exception $failure) {
         $error = $failure->getCode() === 1062 ? 'This category name is already in use.' : request_error($failure);
     } catch (Throwable $failure) {
         $error = request_error($failure);
     }
 }
-$form = $_SERVER['REQUEST_METHOD'] === 'POST' ? array_filter($_POST, 'is_string') : $category;
-$cancelUrl = $editingCategory ? 'category_view.php?category_no=' . $categoryNo : 'category_list.php';
-$actionUrl = $editingCategory ? 'update_category.php?category_no=' . $categoryNo : 'create_category.php';
-workspace_start($editingCategory ? 'Edit membership tier' : 'Create membership tier',
-    $manager, 'membership_tier/category_list.php', description: 'Set the fees and eligibility requirements for this tier.');
+$editingCategory = false;
+$cancelUrl = 'category_view.php';
+$actionUrl = 'create_category.php';
+workspace_start('Create membership tier', $manager, 'membership_tier/category_view.php',
+    description: 'Set the fees and eligibility requirements for this tier. New tiers start active.');
 show_error($error);
 ?>
 <section class="workspace-panel">
@@ -50,11 +48,18 @@ show_error($error);
                 </div>
                 <div class="col-sm-4">
                     <label class="form-label" for="is_active">Status</label>
-                    <select class="form-select" id="is_active" name="is_active">
-                        <?php foreach (['1' => 'Active', '0' => 'Deleted'] as $value => $label): ?>
-                            <option value="<?= $value ?>" <?= (int)($form['is_active'] ?? 1) === $value ? 'selected' : '' ?>><?= h($label) ?></option>
-                        <?php endforeach; ?>
-                    </select>
+                    <?php if ($editingCategory): ?>
+                        <select class="form-select" id="is_active" name="is_active">
+                            <?php foreach (['1' => 'Active', '0' => 'Inactive'] as $value => $label): ?>
+                                <option value="<?= $value ?>" <?= (string)($form['is_active'] ?? '1') === $value ? 'selected' : '' ?>><?= h($label) ?></option>
+                            <?php endforeach; ?>
+                        </select>
+                    <?php else: ?>
+                        <select class="form-select" id="is_active" disabled aria-describedby="active-status-help">
+                            <option selected>Active</option>
+                        </select>
+                        <div class="form-text" id="active-status-help">New tiers start active. Status can be changed later.</div>
+                    <?php endif; ?>
                 </div>
                 <div class="col-12">
                     <label class="form-label" for="eligibility_notes">Eligibility description</label>
@@ -94,7 +99,42 @@ show_error($error);
                 <?php endforeach; ?>
             </div>
         </fieldset>
-        <?php require __DIR__ . '/eligibility_fields.php'; ?>
+        <fieldset class="workspace-form-section">
+    <legend><i class="bi bi-check2-circle" aria-hidden="true"></i> Automatic eligibility</legend>
+    <div class="row g-3">
+        <div class="col-md-6">
+            <label class="form-label" for="required_track">Required background</label>
+            <select class="form-select" name="required_track" id="required_track">
+                <?php foreach (['Any' => 'Any background'] + array_diff_key(TRACKS, ['Other' => true]) as $value => $label): ?>
+                    <option value="<?= h($value) ?>" <?= ($form['required_track'] ?? 'Any') === $value ? 'selected' : '' ?>>
+                        <?= h($label) ?>
+                    </option>
+                <?php endforeach; ?>
+            </select>
+        </div>
+        <div class="col-md-6">
+            <label class="form-label" for="min_qualification">Minimum qualification</label>
+            <select class="form-select" name="min_qualification" id="min_qualification">
+                <?php foreach (QUALIFICATIONS as $level => $label): ?>
+                    <option value="<?= $level ?>" <?= (string)($form['min_qualification'] ?? '0') === (string)$level ? 'selected' : '' ?>>
+                        <?= h($label) ?>
+                    </option>
+                <?php endforeach; ?>
+            </select>
+        </div>
+        <div class="col-md-6">
+            <label class="form-label" for="min_years">Minimum experience (years)</label>
+            <input class="form-control" type="number" name="min_years" id="min_years" min="0" max="80"
+                   required value="<?= h($form['min_years'] ?? 0) ?>">
+        </div>
+        <div class="col-md-6">
+            <label class="form-label" for="tier_rank">Upgrade rank</label>
+            <input class="form-control" type="number" name="tier_rank" id="tier_rank" min="0" max="1000"
+                   required value="<?= h($form['tier_rank'] ?? 0) ?>">
+            <div class="form-text">Members can upgrade to a higher rank.</div>
+        </div>
+    </div>
+</fieldset>
         <div class="d-flex flex-wrap justify-content-end gap-2 mt-4">
             <a class="btn btn-outline-success" href="<?= h($cancelUrl) ?>">Cancel</a>
             <button class="btn btn-success" type="submit"><i class="bi bi-check2 me-1" aria-hidden="true"></i> Save tier</button>
@@ -182,4 +222,5 @@ show_error($error);
     });
 })();
 </script>
-<?php workspace_end(); ?>
+<?php
+workspace_end();

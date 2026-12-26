@@ -3,7 +3,7 @@
 -- https://www.phpmyadmin.net/
 --
 -- Host: 127.0.0.1
--- Generation Time: Dec 12, 2026 at 05:13 PM
+-- Generation Time: Dec 26, 2026 at 04:47 PM
 -- Server version: 10.11.19-MariaDB
 -- PHP Version: 8.5.13
 
@@ -47,7 +47,7 @@ CREATE TABLE `application_documents` (
 
 CREATE TABLE `audit_log` (
   `log_id` int(11) NOT NULL,
-  `user_id` int(11) NOT NULL,
+  `user_id` int(11) DEFAULT NULL,
   `job_id` int(11) DEFAULT NULL,
   `action` varchar(100) NOT NULL,
   `entity_name` varchar(100) NOT NULL,
@@ -55,14 +55,44 @@ CREATE TABLE `audit_log` (
   `old_value` varchar(255) DEFAULT NULL,
   `new_value` varchar(255) DEFAULT NULL,
   `logged_at` datetime NOT NULL,
-  `logged_by` int(11) NOT NULL,
+  `logged_by` int(11) DEFAULT NULL,
   `manager_note` varchar(500) NOT NULL DEFAULT '',
   `note_updated_at` datetime DEFAULT NULL,
   `note_updated_by` int(11) DEFAULT NULL,
   `deleted_at` datetime DEFAULT NULL,
   `deleted_by` int(11) DEFAULT NULL,
-  `is_deleted` tinyint(1) NOT NULL DEFAULT 0
+  `is_deleted` tinyint(1) NOT NULL DEFAULT 0,
+  `subject_user_no_snapshot` int(11) DEFAULT NULL,
+  `subject_name_snapshot` varchar(200) DEFAULT NULL,
+  `actor_user_no_snapshot` int(11) DEFAULT NULL,
+  `actor_name_snapshot` varchar(200) DEFAULT NULL,
+  `editor_name_snapshot` varchar(200) DEFAULT NULL,
+  `deleter_name_snapshot` varchar(200) DEFAULT NULL
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_general_ci;
+
+--
+-- Dumping data for table `audit_log`
+--
+
+INSERT INTO `audit_log` (`log_id`, `user_id`, `job_id`, `action`, `entity_name`, `entity_id`, `old_value`, `new_value`, `logged_at`, `logged_by`, `manager_note`, `note_updated_at`, `note_updated_by`, `deleted_at`, `deleted_by`, `is_deleted`, `subject_user_no_snapshot`, `subject_name_snapshot`, `actor_user_no_snapshot`, `actor_name_snapshot`, `editor_name_snapshot`, `deleter_name_snapshot`) VALUES
+(1, 1, NULL, 'Tier added', 'membership_category', 6, NULL, 'Test Advanced / LKR 7,100.00', '2026-12-19 22:30:57', 1, '', NULL, NULL, NULL, NULL, 0, 100001, 'William Brown', 100001, 'William Brown', NULL, NULL),
+(2, 1, NULL, 'Tier updated', 'membership_category', 6, 'Test Advanced / LKR 7,100.00', 'Test Advanced / LKR 7,100.00', '2026-12-19 22:35:55', 1, '', NULL, NULL, NULL, NULL, 0, 100001, 'William Brown', 100001, 'William Brown', NULL, NULL),
+(3, 1, NULL, 'Tier updated', 'membership_category', 6, 'Test Advanced / LKR 7,100.00', 'Test Advanced 1 / LKR 7,100.00', '2026-12-19 22:40:57', 1, '', NULL, NULL, NULL, NULL, 0, 100001, 'William Brown', 100001, 'William Brown', NULL, NULL),
+(4, 1, NULL, 'Tier soft-deleted', 'membership_category', 6, 'Active', 'Deleted', '2026-12-19 22:43:46', 1, '', NULL, NULL, NULL, NULL, 0, 100001, 'William Brown', 100001, 'William Brown', NULL, NULL),
+(5, 1, NULL, 'Tier soft-deleted', 'membership_category', 6, 'Active', 'Deleted', '2026-12-19 22:52:13', 1, '', NULL, NULL, NULL, NULL, 0, 100001, 'William Brown', 100001, 'William Brown', NULL, NULL),
+(6, 1, NULL, 'Tier restored', 'membership_category', 6, 'Deleted', 'Active', '2026-12-19 22:53:32', 1, '', NULL, NULL, NULL, NULL, 0, 100001, 'William Brown', 100001, 'William Brown', NULL, NULL),
+(7, 1, NULL, 'Tier added', 'membership_category', 7, NULL, 'Test Advanced / LKR 7,100.00', '2026-12-19 22:59:43', 1, '', NULL, NULL, NULL, NULL, 0, 100001, 'William Brown', 100001, 'William Brown', NULL, NULL),
+(8, 1, NULL, 'Tier soft-deleted', 'membership_category', 6, 'Active', 'Deleted', '2026-12-19 22:59:43', 1, '', NULL, NULL, NULL, NULL, 0, 100001, 'William Brown', 100001, 'William Brown', NULL, NULL),
+(9, 1, NULL, 'Tier restored', 'membership_category', 6, 'Deleted', 'Active', '2026-12-19 22:59:43', 1, '', NULL, NULL, NULL, NULL, 0, 100001, 'William Brown', 100001, 'William Brown', NULL, NULL),
+(10, NULL, NULL, 'Account deactivated', 'users', 7, 'Active', 'Inactive', '2026-12-26 16:30:59', 1, '', NULL, NULL, NULL, NULL, 0, 100007, 'Test User 2', 100001, 'William Brown', NULL, NULL),
+(11, NULL, NULL, 'Account reactivated', 'users', 7, 'Inactive', 'Active', '2026-12-26 16:31:42', 1, '', NULL, NULL, NULL, NULL, 0, 100007, 'Test User 2', 100001, 'William Brown', NULL, NULL),
+(12, NULL, NULL, 'Account deactivated', 'users', 7, 'Active', 'Inactive', '2026-12-26 16:32:06', 1, '', NULL, NULL, NULL, NULL, 0, 100007, 'Test User 2', 100001, 'William Brown', NULL, NULL),
+(13, 6, NULL, 'Account deactivated', 'users', 6, 'Active', 'Inactive', '2026-12-26 20:39:30', 1, '', NULL, NULL, NULL, NULL, 0, 100006, 'Test User', 100001, 'William Brown', NULL, NULL),
+(15, NULL, NULL, 'Account reactivated', 'users', 7, 'Inactive', 'Active', '2026-12-26 20:40:21', 1, '', NULL, NULL, NULL, NULL, 0, 100007, 'Test User 2', 100001, 'William Brown', NULL, NULL),
+(16, 6, NULL, 'Account reactivated', 'users', 6, 'Inactive', 'Active', '2026-12-26 20:40:37', 1, '', NULL, NULL, NULL, NULL, 0, 100006, 'Test User', 100001, 'William Brown', NULL, NULL),
+(17, NULL, NULL, 'Account deactivated', 'users', 7, 'Active', 'Inactive', '2026-12-26 20:52:04', 1, '', NULL, NULL, NULL, NULL, 0, 100007, 'Test User 2', 100001, 'William Brown', NULL, NULL),
+(18, NULL, NULL, 'Account permanently deleted', 'users', 7, 'Inactive', 'Permanently deleted', '2026-12-26 20:52:08', 1, '', NULL, NULL, NULL, NULL, 0, 100007, 'Test User 2', 100001, 'William Brown', NULL, NULL),
+(19, 6, NULL, 'Account deactivated', 'users', 6, 'Active', 'Inactive', '2026-12-26 20:59:33', 2, '', NULL, NULL, NULL, NULL, 0, 100006, 'Test User', 100002, 'Sandani Malsha', NULL, NULL);
 
 -- --------------------------------------------------------
 
@@ -90,7 +120,7 @@ CREATE TABLE `daily_batch_job` (
 CREATE TABLE `email_archive` (
   `email_id` int(11) NOT NULL,
   `et_id` int(11) DEFAULT NULL,
-  `user_id` int(11) NOT NULL,
+  `user_id` int(11) DEFAULT NULL,
   `subscription_id` int(11) DEFAULT NULL,
   `payment_id` int(11) DEFAULT NULL,
   `recipeint_email` varchar(255) NOT NULL,
@@ -100,10 +130,23 @@ CREATE TABLE `email_archive` (
   `queued_at` datetime NOT NULL DEFAULT current_timestamp(),
   `subject_line` varchar(200) DEFAULT NULL,
   `message_body` text DEFAULT NULL,
-  `dedupe_key` varchar(120) DEFAULT NULL,
+  `notification_unique_key` varchar(120) DEFAULT NULL,
   `reminder_days` tinyint(3) UNSIGNED DEFAULT NULL,
-  `is_deleted` tinyint(1) NOT NULL DEFAULT 0
+  `is_deleted` tinyint(1) NOT NULL DEFAULT 0,
+  `user_no_snapshot` int(11) DEFAULT NULL,
+  `user_name_snapshot` varchar(200) DEFAULT NULL,
+  `original_user_id` int(11) DEFAULT NULL,
+  `original_user_no` int(11) DEFAULT NULL,
+  `original_user_name` varchar(200) DEFAULT NULL
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_general_ci;
+
+--
+-- Dumping data for table `email_archive`
+--
+
+INSERT INTO `email_archive` (`email_id`, `et_id`, `user_id`, `subscription_id`, `payment_id`, `recipeint_email`, `sent_at`, `sent_by`, `delivery_status`, `queued_at`, `subject_line`, `message_body`, `notification_unique_key`, `reminder_days`, `is_deleted`, `user_no_snapshot`, `user_name_snapshot`, `original_user_id`, `original_user_no`, `original_user_name`) VALUES
+(1, NULL, 6, NULL, NULL, 'test+user@gmail.com', NULL, NULL, 'Pending', '2026-12-23 10:36:29', 'Membership account created', 'Your account is ready. Sign in to apply for membership.', 'registered:6', NULL, 0, 100006, 'Test User', 6, 100006, 'Test User'),
+(2, NULL, NULL, NULL, NULL, 'pksandi94@gmail.com', NULL, NULL, 'Pending', '2026-12-23 11:45:13', 'Membership account created', 'Your account is ready. Sign in to apply for membership.', 'registered:7', NULL, 0, 100007, 'Test User 2', NULL, NULL, NULL);
 
 -- --------------------------------------------------------
 
@@ -230,7 +273,9 @@ INSERT INTO `membership_category` (`category_id`, `name`, `new_membership_fee`, 
 (2, 'Affiliate', 3000.00, 'Works in an area connected to finance, such as law or IT.', 1, 300002, 0.00, 3000.00, NULL, 'Related', 0, 0, 0, 20, 0),
 (3, 'Associate', 5000.00, 'Finance diploma or higher and at least two years of experience.', 1, 300003, 0.00, 5000.00, NULL, 'Finance', 2, 2, 1, 30, 0),
 (4, 'Member', 7500.00, 'Finance degree or professional qualification and at least three years of experience.', 1, 300004, 0.00, 7500.00, NULL, 'Finance', 3, 3, 1, 40, 0),
-(5, 'Fellow', 10000.00, 'Finance degree or professional qualification and at least eight years of experience.', 1, 300005, 0.00, 10000.00, NULL, 'Finance', 3, 8, 1, 50, 0);
+(5, 'Fellow', 10000.00, 'Finance degree or professional qualification and at least eight years of experience.', 1, 300005, 0.00, 10000.00, NULL, 'Finance', 3, 8, 1, 50, 0),
+(6, 'Test Advanced 1', 7100.00, 'Demo office criteria', 0, 300006, 125.50, 6200.00, 100.00, 'Finance', 3, 3, 1, 60, 0),
+(7, 'Test Advanced', 7100.00, 'Demo office criteria', 1, 300007, 125.50, 6100.00, 100.00, 'Finance', 3, 3, 1, 60, 0);
 
 -- --------------------------------------------------------
 
@@ -372,19 +417,24 @@ CREATE TABLE `users` (
   `is_active` tinyint(1) NOT NULL DEFAULT 1,
   `created_date` datetime NOT NULL,
   `role_id` int(11) NOT NULL,
-  `is_deleted` tinyint(1) NOT NULL DEFAULT 0
+  `is_deleted` tinyint(1) NOT NULL DEFAULT 0,
+  `failed_login_attempts` tinyint(3) UNSIGNED NOT NULL DEFAULT 0,
+  `locked_until` datetime DEFAULT NULL,
+  `password_reset_token_hash` char(64) DEFAULT NULL,
+  `password_reset_expires` datetime DEFAULT NULL
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_general_ci;
 
 --
 -- Dumping data for table `users`
 --
 
-INSERT INTO `users` (`user_id`, `user_no`, `f_name`, `l_name`, `email`, `password_hash`, `is_active`, `created_date`, `role_id`, `is_deleted`) VALUES
-(1, 100001, 'William', 'Brown', 'wby@gmail.com', '$2y$12$2jzmMz.0L10Pz4kFc.y4yOiiZa4PWEfcFW7Rm8I.ttTGqu79Y9i4K', 1, '2026-12-12 20:01:22', 3, 0),
-(2, 100002, 'Sandani', 'Malsha', 'sam@gmail.com', '$2y$12$Zk6sjBwALYL9htWdsMhVqOMWivb.MsR6nS2q0oATwzC6JeLVtvYIG', 1, '2026-12-12 20:01:22', 4, 0),
-(3, 100003, 'Dewmini', 'Anuththara', 'dza@gmail.com', '$2y$12$gY3cAMmyjrcfSb13XIsrBucA1Sw/1k9iOY/8FqGHNzWqli.bpUQJ6', 1, '2026-12-12 20:01:22', 4, 0),
-(4, 100004, 'Yasith', 'Jayasooriya', 'dew.anu123@gmail.com', '$2y$12$hI/uqCj4.QzI2wAYw4X0geHxRCSK/bx96pSePwgt7hevwRXYdd2r.', 1, '2026-12-12 20:01:22', 2, 0),
-(5, 100005, 'Pravini', 'Kuruppu', 'pravini.kurupz@gmail.com', '$2y$12$/BoFFVCnjECZmrQB4Ow0Xe9TlTEu4BipRKny0PAZXMWTfKE5qB95u', 1, '2026-12-12 20:01:22', 1, 0);
+INSERT INTO `users` (`user_id`, `user_no`, `f_name`, `l_name`, `email`, `password_hash`, `is_active`, `created_date`, `role_id`, `is_deleted`, `failed_login_attempts`, `locked_until`, `password_reset_token_hash`, `password_reset_expires`) VALUES
+(1, 100001, 'William', 'Brown', 'wby@gmail.com', '$2y$12$2jzmMz.0L10Pz4kFc.y4yOiiZa4PWEfcFW7Rm8I.ttTGqu79Y9i4K', 1, '2026-12-12 20:01:22', 3, 0, 0, NULL, NULL, NULL),
+(2, 100002, 'Sandani', 'Malsha', 'sam@gmail.com', '$2y$12$Zk6sjBwALYL9htWdsMhVqOMWivb.MsR6nS2q0oATwzC6JeLVtvYIG', 1, '2026-12-12 20:01:22', 4, 0, 0, NULL, NULL, NULL),
+(3, 100003, 'Dewmini', 'Anuththara', 'dza@gmail.com', '$2y$12$gY3cAMmyjrcfSb13XIsrBucA1Sw/1k9iOY/8FqGHNzWqli.bpUQJ6', 1, '2026-12-12 20:01:22', 4, 0, 0, NULL, NULL, NULL),
+(4, 100004, 'Yasith', 'Jayasooriya', 'dew.anu123@gmail.com', '$2y$12$hI/uqCj4.QzI2wAYw4X0geHxRCSK/bx96pSePwgt7hevwRXYdd2r.', 1, '2026-12-12 20:01:22', 2, 0, 0, NULL, NULL, NULL),
+(5, 100005, 'Pravini', 'Kuruppu', 'pravini.kurupz@gmail.com', '$2y$12$/BoFFVCnjECZmrQB4Ow0Xe9TlTEu4BipRKny0PAZXMWTfKE5qB95u', 1, '2026-12-12 20:01:22', 1, 0, 0, NULL, NULL, NULL),
+(6, 100006, 'Test', 'User', 'test+user@gmail.com', '$2y$12$sNatZt57lNjtgYBYbafdgOy00I.nsR99HUqTt2oz3VO4UoFVvBYLm', 0, '2026-12-23 10:36:29', 1, 1, 0, NULL, NULL, NULL);
 
 -- --------------------------------------------------------
 
@@ -428,10 +478,10 @@ ALTER TABLE `audit_log`
   ADD KEY `user_id` (`user_id`),
   ADD KEY `job_id` (`job_id`),
   ADD KEY `logged_by` (`logged_by`),
-  ADD KEY `fk_audit_editor` (`note_updated_by`),
-  ADD KEY `fk_audit_deleter` (`deleted_by`),
   ADD KEY `ix_audit_deleted` (`deleted_at`,`log_id`),
-  ADD KEY `ix_audit_log_is_deleted` (`is_deleted`);
+  ADD KEY `ix_audit_log_is_deleted` (`is_deleted`),
+  ADD KEY `fk_audit_editor_snapshot` (`note_updated_by`),
+  ADD KEY `fk_audit_deleter_snapshot` (`deleted_by`);
 
 --
 -- Indexes for table `daily_batch_job`
@@ -446,7 +496,7 @@ ALTER TABLE `daily_batch_job`
 --
 ALTER TABLE `email_archive`
   ADD PRIMARY KEY (`email_id`),
-  ADD UNIQUE KEY `uq_email_dedupe` (`dedupe_key`),
+  ADD UNIQUE KEY `uq_email_notification_unique_key` (`notification_unique_key`),
   ADD KEY `payment_id` (`payment_id`),
   ADD KEY `et_id` (`et_id`),
   ADD KEY `email_archive_ibfk_3` (`subscription_id`),
@@ -584,7 +634,7 @@ ALTER TABLE `application_documents`
 -- AUTO_INCREMENT for table `audit_log`
 --
 ALTER TABLE `audit_log`
-  MODIFY `log_id` int(11) NOT NULL AUTO_INCREMENT;
+  MODIFY `log_id` int(11) NOT NULL AUTO_INCREMENT, AUTO_INCREMENT=20;
 
 --
 -- AUTO_INCREMENT for table `daily_batch_job`
@@ -596,7 +646,7 @@ ALTER TABLE `daily_batch_job`
 -- AUTO_INCREMENT for table `email_archive`
 --
 ALTER TABLE `email_archive`
-  MODIFY `email_id` int(11) NOT NULL AUTO_INCREMENT;
+  MODIFY `email_id` int(11) NOT NULL AUTO_INCREMENT, AUTO_INCREMENT=3;
 
 --
 -- AUTO_INCREMENT for table `email_template`
@@ -620,7 +670,7 @@ ALTER TABLE `membership_application`
 -- AUTO_INCREMENT for table `membership_category`
 --
 ALTER TABLE `membership_category`
-  MODIFY `category_id` int(11) NOT NULL AUTO_INCREMENT, AUTO_INCREMENT=6;
+  MODIFY `category_id` int(11) NOT NULL AUTO_INCREMENT, AUTO_INCREMENT=8;
 
 --
 -- AUTO_INCREMENT for table `membership_subscription`
@@ -650,7 +700,7 @@ ALTER TABLE `payment_receipts`
 -- AUTO_INCREMENT for table `users`
 --
 ALTER TABLE `users`
-  MODIFY `user_id` int(11) NOT NULL AUTO_INCREMENT, AUTO_INCREMENT=6;
+  MODIFY `user_id` int(11) NOT NULL AUTO_INCREMENT, AUTO_INCREMENT=8;
 
 --
 -- AUTO_INCREMENT for table `user_role`
@@ -672,11 +722,11 @@ ALTER TABLE `application_documents`
 -- Constraints for table `audit_log`
 --
 ALTER TABLE `audit_log`
-  ADD CONSTRAINT `audit_log_ibfk_1` FOREIGN KEY (`user_id`) REFERENCES `users` (`user_id`),
   ADD CONSTRAINT `audit_log_ibfk_2` FOREIGN KEY (`job_id`) REFERENCES `daily_batch_job` (`job_id`),
-  ADD CONSTRAINT `audit_log_ibfk_3` FOREIGN KEY (`logged_by`) REFERENCES `users` (`user_id`),
-  ADD CONSTRAINT `fk_audit_deleter` FOREIGN KEY (`deleted_by`) REFERENCES `users` (`user_id`),
-  ADD CONSTRAINT `fk_audit_editor` FOREIGN KEY (`note_updated_by`) REFERENCES `users` (`user_id`);
+  ADD CONSTRAINT `fk_audit_actor_user_snapshot` FOREIGN KEY (`logged_by`) REFERENCES `users` (`user_id`) ON DELETE SET NULL,
+  ADD CONSTRAINT `fk_audit_deleter_snapshot` FOREIGN KEY (`deleted_by`) REFERENCES `users` (`user_id`) ON DELETE SET NULL,
+  ADD CONSTRAINT `fk_audit_editor_snapshot` FOREIGN KEY (`note_updated_by`) REFERENCES `users` (`user_id`) ON DELETE SET NULL,
+  ADD CONSTRAINT `fk_audit_subject_user_snapshot` FOREIGN KEY (`user_id`) REFERENCES `users` (`user_id`) ON DELETE SET NULL;
 
 --
 -- Constraints for table `daily_batch_job`
@@ -691,8 +741,8 @@ ALTER TABLE `email_archive`
   ADD CONSTRAINT `email_archive_ibfk_1` FOREIGN KEY (`payment_id`) REFERENCES `payments` (`payment_id`) ON UPDATE CASCADE,
   ADD CONSTRAINT `email_archive_ibfk_2` FOREIGN KEY (`et_id`) REFERENCES `email_template` (`et_id`) ON UPDATE CASCADE,
   ADD CONSTRAINT `email_archive_ibfk_3` FOREIGN KEY (`subscription_id`) REFERENCES `membership_subscription` (`subscription_id`) ON UPDATE CASCADE,
-  ADD CONSTRAINT `email_archive_ibfk_4` FOREIGN KEY (`user_id`) REFERENCES `users` (`user_id`) ON UPDATE CASCADE,
-  ADD CONSTRAINT `email_archive_ibfk_5` FOREIGN KEY (`sent_by`) REFERENCES `users` (`user_id`) ON UPDATE CASCADE;
+  ADD CONSTRAINT `email_archive_ibfk_5` FOREIGN KEY (`sent_by`) REFERENCES `users` (`user_id`) ON UPDATE CASCADE,
+  ADD CONSTRAINT `fk_email_archive_user_snapshot` FOREIGN KEY (`user_id`) REFERENCES `users` (`user_id`) ON DELETE SET NULL ON UPDATE CASCADE;
 
 --
 -- Constraints for table `email_template`

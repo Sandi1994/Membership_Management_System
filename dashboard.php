@@ -22,6 +22,7 @@ $activity = $conn->execute_query(
     [$applicationUser, $applicationUser]
 )->fetch_all(MYSQLI_ASSOC);
 $applicationPage = $office ? 'membership_application/review.php' : 'membership_application/application.php';
+$dashboardEyebrow = $office ? ($isManager ? 'MANAGEMENT OVERVIEW' : 'MEMBERSHIP OPERATIONS') : 'YOUR MEMBERSHIP SPACE';
 
 if ($office) {
     $stage = $isManager ? 'Checked' : 'Pending';
@@ -39,6 +40,12 @@ if ($office) {
                 COUNT(CASE WHEN delivery_status = 'Failed' THEN 1 END) AS failed
          FROM email_archive WHERE message_body IS NOT NULL"
     )->fetch_assoc();
+    $quickActions = [
+        ['Review applications', 'Open the review queue', 'clipboard-check', 'membership_application/review.php'],
+        ['Verify payments', 'Check payment evidence', 'credit-card', 'payments/payment_list.php'],
+        ['View reports', 'See membership and payment totals', 'bar-chart-line', 'admin/reports.php'],
+        [$isManager ? 'Manage membership tiers' : 'Browse membership tiers', 'Review fees and eligibility', 'award', 'membership_tier/category_view.php'],
+    ];
     $cards = [
         [$isManager ? 'Applications to decide' : 'Applications to check', $applications,
             $isManager ? 'Checked by staff' : 'Waiting for staff review', 'clipboard-check', 'gold'],
@@ -70,21 +77,39 @@ if ($office) {
         ['Latest payment', $latestPayment['status'] ?? 'None yet',
             $latestPayment ? money($latestPayment['amount']) : 'No payments recorded', 'receipt', 'blue'],
     ];
+    $quickActions = [
+        ['My applications', 'Apply or follow a request', 'file-earmark-text', 'membership_application/application.php'],
+        ['My membership', 'View membership status and dates', 'person-vcard', 'memberships/membership_view.php'],
+        ['Browse membership tiers', 'Compare fees and eligibility', 'award', 'membership_tier/category_view.php'],
+        ['My payments', 'Review payment history and receipts', 'receipt', 'payments/payment_list.php'],
+    ];
 }
 workspace_start('Dashboard', $account, 'dashboard.php', '', showHeading: false);
 ?>
-<section class="workspace-hero" aria-labelledby="dashboard-title">
+<section class="workspace-hero dashboard-welcome" aria-labelledby="dashboard-title">
     <div class="dashboard-hero-copy">
+        <p class="dashboard-eyebrow"><span aria-hidden="true"></span><?= h($dashboardEyebrow) ?></p>
         <h1 id="dashboard-title">Welcome, <?= h($account['f_name']) ?>!</h1>
         <p><?= $office ? 'See what needs review and which memberships are coming up for renewal.' : 'Track your membership, applications and payments.' ?></p>
     </div>
-    <svg class="dashboard-illustration" viewBox="0 0 420 210" fill="none" aria-hidden="true" focusable="false">
-        <path d="M19 194H407" stroke="#E9D8B2" stroke-opacity=".65" stroke-width="2"/>
-        <path d="M49 193V139H107V193M132 193V104H190V193M215 193V72H273V193M298 193V39H356V193" fill="#E9D8B2" fill-opacity=".12" stroke="#F3E4C2" stroke-opacity=".62" stroke-width="2"/>
-        <path d="m38 120 78-35 76 9 77-47 83-19" stroke="#F3E4C2" stroke-width="3" stroke-linecap="round" stroke-linejoin="round"/>
-        <path d="m334 25 20 2-8 18" stroke="#F3E4C2" stroke-width="3" stroke-linecap="round" stroke-linejoin="round"/>
-        <circle cx="116" cy="85" r="5" fill="#F3E4C2"/><circle cx="192" cy="94" r="5" fill="#F3E4C2"/><circle cx="269" cy="47" r="5" fill="#F3E4C2"/>
-        <path d="M78 166h20M161 132h20M244 108h20M327 83h20" stroke="#F3E4C2" stroke-opacity=".45" stroke-width="2" stroke-linecap="round"/>
+    <svg class="dashboard-illustration" viewBox="0 0 360 220" fill="none" aria-hidden="true" focusable="false">
+        <rect x="65" y="43" width="242" height="158" rx="20" fill="#0B5E55" fill-opacity=".44" stroke="#F8E9A1" stroke-opacity=".35" stroke-width="2" transform="rotate(7 65 43)"/>
+        <rect x="37" y="27" width="242" height="158" rx="20" fill="#F9F6E8" fill-opacity=".94" stroke="#F8E9A1" stroke-width="2"/>
+        <path d="M57 27h202a20 20 0 0 1 20 20v14H37V47a20 20 0 0 1 20-20Z" fill="#F8E9A1"/>
+        <text x="147" y="47" fill="#1F463B" font-size="10" font-weight="800" letter-spacing="1.5">MEMBERCONNECT</text>
+        <circle cx="94" cy="112" r="33" fill="#D8E9D7"/>
+        <circle cx="94" cy="102" r="11" fill="#1F6B58"/>
+        <path d="M72 135c3-14 11-21 22-21s19 7 22 21" fill="#1F6B58"/>
+        <path d="M143 99h91M143 116h73M143 134h50" stroke="#437765" stroke-width="6" stroke-linecap="round"/>
+        <rect x="59" y="158" width="77" height="12" rx="6" fill="#E9D8B2"/>
+        <circle cx="269" cy="155" r="37" fill="#087F78" stroke="#F8E9A1" stroke-width="5"/>
+        <path d="m269 131 7 8 11-1 2 11 8 7-7 9 1 11-11 2-7 8-8-7-11 1-2-11-8-7 7-9-1-11 11-2 8-8Z" fill="#F8E9A1"/>
+        <path d="m259 155 7 7 14-15" stroke="#1F6B58" stroke-width="4" stroke-linecap="round" stroke-linejoin="round"/>
+        <path d="M56 43h44" stroke="#1F6B58" stroke-width="5" stroke-linecap="round"/>
+        <circle cx="112" cy="43" r="4" fill="#1F6B58"/><circle cx="126" cy="43" r="4" fill="#1F6B58"/>
+        <circle cx="53" cy="193" r="13" fill="#087F78" stroke="#F8E9A1" stroke-width="2"/>
+        <path d="m47 193 4 4 8-9" stroke="#F8E9A1" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round"/>
+        <path d="M309 76h18M318 67v18M25 94h12M31 88v12" stroke="#F8E9A1" stroke-opacity=".8" stroke-width="2" stroke-linecap="round"/>
     </svg>
     <div class="dashboard-hero-controls">
         <time class="workspace-hero-meta" datetime="<?= h(local_day()->format('Y-m-d')) ?>">
@@ -102,16 +127,33 @@ workspace_start('Dashboard', $account, 'dashboard.php', '', showHeading: false);
 </section>
 
 <dl class="dashboard-metrics<?= $office ? '' : ' dashboard-metrics-personal' ?>">
-    <?php foreach ($cards as [$label, $value, $note, $icon, $tone]): ?>
-        <div class="dashboard-metric">
+    <?php foreach ($cards as $index => [$label, $value, $note, $icon, $tone]): ?>
+        <div class="dashboard-metric dashboard-metric-<?= h($tone) ?>">
             <dt>
                 <span class="workspace-icon<?= $tone === 'green' ? '' : ' workspace-icon-' . h($tone) ?>"><i class="bi bi-<?= h($icon) ?>" aria-hidden="true"></i></span>
-                <span><?= h($label) ?></span>
+                <span class="dashboard-metric-label"><?= h($label) ?></span>
+                <span class="dashboard-metric-index" aria-hidden="true"><?= h(str_pad((string)($index + 1), 2, '0', STR_PAD_LEFT)) ?></span>
             </dt>
             <dd><strong class="dashboard-metric-value"><?= h($value) ?></strong><span class="dashboard-metric-note"><?= h($note) ?></span></dd>
         </div>
     <?php endforeach; ?>
 </dl>
+
+<section class="dashboard-actions" aria-labelledby="dashboard-actions-title">
+    <div class="dashboard-section-heading">
+        <div><span class="dashboard-section-kicker">GET STARTED</span><h2 id="dashboard-actions-title">Quick actions</h2></div>
+        <p>Common tasks, ready when needed.</p>
+    </div>
+    <nav class="dashboard-shortcuts" aria-label="Dashboard quick actions">
+        <?php foreach ($quickActions as [$label, $description, $icon, $href]): ?>
+            <a class="dashboard-shortcut" href="<?= h($href) ?>">
+                <span class="dashboard-shortcut-icon"><i class="bi bi-<?= h($icon) ?>" aria-hidden="true"></i></span>
+                <span class="dashboard-shortcut-copy"><strong><?= h($label) ?></strong><small><?= h($description) ?></small></span>
+                <i class="bi bi-arrow-up-right dashboard-shortcut-arrow" aria-hidden="true"></i>
+            </a>
+        <?php endforeach; ?>
+    </nav>
+</section>
 
 <div class="dashboard-columns">
     <section class="workspace-panel" aria-labelledby="recent-applications">
@@ -176,7 +218,7 @@ workspace_start('Dashboard', $account, 'dashboard.php', '', showHeading: false);
                 <a class="btn btn-sm btn-outline-success" href="memberships/membership_view.php">View request status</a>
             <?php else: ?>
                 <p class="text-secondary">Browse fees and eligibility before choosing a tier.</p>
-                <a class="btn btn-sm btn-outline-success" href="membership_tier/category_list.php">Compare membership tiers</a>
+                <a class="btn btn-sm btn-outline-success" href="membership_tier/category_view.php">Compare membership tiers</a>
             <?php endif; ?>
         </section>
     <?php endif; ?>

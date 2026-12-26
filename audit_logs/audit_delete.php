@@ -1,9 +1,9 @@
 <?php
 
-require_once __DIR__ . '/audit_store.php';
+require_once __DIR__ . '/../includes/audit.php';
 
 $account = require_account($conn, '../', [MANAGER]);
-$record = log_entry($conn);
+$record = audit_log_entry($conn, whole_number(field($_GET, 'id'), 1, PHP_INT_MAX) ?? 0);
 $id = (int)$record['log_id'];
 $manager = (int)$account['user_id'];
 $isDeleted = (bool)$record['deleted_at'];
@@ -18,12 +18,15 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
         $restore = $action === 'restore';
         transaction($conn, function () use ($conn, $id, $manager, $restore, $record): void {
             if ($restore) {
-                $conn->execute_query('UPDATE audit_log SET deleted_at = NULL, deleted_by = NULL WHERE log_id = ? AND deleted_at IS NOT NULL', [$id]);
+                $conn->execute_query('UPDATE audit_log SET deleted_at = NULL, deleted_by = NULL, deleter_name_snapshot = NULL WHERE log_id = ? AND deleted_at IS NOT NULL', [$id]);
             } else {
-                $conn->execute_query('UPDATE audit_log SET deleted_at = NOW(), deleted_by = ? WHERE log_id = ? AND deleted_at IS NULL', [$manager, $id]);
+                $conn->execute_query(
+                    "UPDATE audit_log SET deleted_at = NOW(), deleted_by = ?,
+                        deleter_name_snapshot = (SELECT CONCAT(f_name, ' ', l_name) FROM users WHERE user_id = ?)
+                     WHERE log_id = ? AND deleted_at IS NULL", [$manager, $manager, $id]);
             }
             if ($conn->affected_rows) {
-                audit($conn, (int)$record['user_id'], $manager, $restore ? 'Audit entry restored' : 'Audit entry soft-deleted',
+                audit($conn, (int)($record['user_id'] ?? $manager), $manager, $restore ? 'Audit entry restored' : 'Audit entry soft-deleted',
                     'audit_log', $id, $restore ? 'Deleted' : 'Current', $restore ? 'Current' : 'Deleted');
             }
         });
@@ -32,7 +35,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
         $error = request_error($failure);
     }
 }
-workspace_start($isDeleted ? 'Restore audit entry' : 'Delete audit entry', $account, 'audit_logs/audit_list.php');
+workspace_start($isDeleted ? 'Restore audit entry' : 'Delete audit entry', $account, 'audit_logs/audit_view.php');
 show_error($error);
 ?>
 <section class="workspace-panel">
