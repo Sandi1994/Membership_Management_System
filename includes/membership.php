@@ -341,11 +341,11 @@ function submit_application(mysqli $conn, int $userId, array $data, ?int $applic
         if (!$tier || ($type === 'Upgrade' && (int)$tier['tier_rank'] <= (int)$terms['current']['tier_rank'])) {
             throw new DomainException('Choose an available tier for this request.');
         }
-        if (($tier['required_track'] !== 'Any' && $tier['required_track'] !== $track)
-            || $qualification < (int)$tier['min_qualification'] || $years < (int)$tier['min_years']) {
-            throw new DomainException('Your details do not meet the eligibility rules for ' . $tier['name'] .
-                '. ' . $tier['eligibility_notes']);
-        }
+        // Store the automatic eligibility outcome instead of blocking the request.
+        // 1 = Passed; 0 = Failed. Staff can review applications that do not meet the criteria.
+        $eligibilityResult = ($tier['required_track'] === 'Any' || $tier['required_track'] === $track)
+            && $qualification >= (int)$tier['min_qualification']
+            && $years >= (int)$tier['min_years'] ? 1 : 0;
         $sameTier = $existing && (int)$existing['m_category_id'] === $tierId;
         $keepEvidence = $sameTier && $conn->execute_query(
             'SELECT doc_id FROM application_documents WHERE application_id = ? AND is_deleted = 0 AND file_content IS NOT NULL LIMIT 1',
@@ -371,11 +371,11 @@ function submit_application(mysqli $conn, int $userId, array $data, ?int $applic
             $details['city'], $details['phone'], $details['profession'], $organisation, $gender, $fee, $annualFee];
         if ($applicationId !== null) {
             $conn->execute_query(
-                "UPDATE membership_application SET m_category_id = ?, eligibility_result = 'Met', qualification = ?,
+                "UPDATE membership_application SET m_category_id = ?, eligibility_result = ?, qualification = ?,
                     industry_experience = ?, qualification_level = ?, professional_track = ?, title = ?, dob = ?,
                     address = ?, city = ?, phone = ?, profession = ?, organisation = ?, gender = ?, quoted_fee = ?,
                     annual_fee_snapshot = ? WHERE application_id = ?",
-                [$tierId, ...$values, $applicationId]
+                [$tierId, $eligibilityResult, ...$values, $applicationId]
             );
             $id = $applicationId;
             if ($proof || !$sameTier) {
@@ -388,8 +388,8 @@ function submit_application(mysqli $conn, int $userId, array $data, ?int $applic
                  (member_id, user_id, m_category_id, m_status, submitted_date, request_type, eligibility_result,
                   qualification, industry_experience, qualification_level, professional_track, title, dob, address,
                   city, phone, profession, organisation, gender, quoted_fee, annual_fee_snapshot)
-                 VALUES (?, ?, ?, 'Pending', NOW(), ?, 'Met', ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
-                [$member['member_id'] ?? null, $userId, $tierId, $type, ...$values]
+                 VALUES (?, ?, ?, 'Pending', NOW(), ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+                [$member['member_id'] ?? null, $userId, $tierId, $type, $eligibilityResult, ...$values]
             );
             $id = (int)$conn->insert_id;
         }
@@ -503,6 +503,8 @@ function prepare_approved_subscription(mysqli $conn, array $app, array $user): v
     } else {
         $memberId = (int)$member['member_id'];
     }
+
+    $conn->execute_query('UPDATE users SET role_id = ? WHERE user_id = ?', [MEMBER, (int)$user['user_id']]);
 
     $conn->execute_query(
         "INSERT INTO membership_subscription

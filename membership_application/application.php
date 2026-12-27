@@ -66,7 +66,7 @@ $open = open_application($conn, $userId);
 $type = allowed_request($terms, $status);
 $tiers = $type && (!$open || $editApp) ? eligible_tiers($conn, $type, $terms['current']) : [];
 $applications = $conn->execute_query(
-    'SELECT a.application_id, a.request_type, a.m_status, a.submitted_date, c.name AS tier
+    'SELECT a.application_id, a.request_type, a.m_status, a.submitted_date, a.qualification, a.qualification_level, a.professional_track, a.industry_experience, a.eligibility_result, c.name AS tier
      FROM membership_application a JOIN membership_category c ON c.category_id = a.m_category_id
      WHERE a.user_id = ? ORDER BY a.application_id DESC',
     [$userId]
@@ -87,7 +87,11 @@ $prefill = [
 if ($editApp) {
     $prefill['tier_id'] = (string)$editApp['m_category_id'];
 }
-$input = $_POST + $prefill + ($editApp ?? []) + ($member ?? []) + $_GET;
+$profile = $conn->execute_query(
+    'SELECT title, dob, gender, address, city, phone, profession, organisation
+     FROM users WHERE user_id = ?', [$userId]
+)->fetch_assoc() ?: [];
+$input = $_POST + $prefill + ($editApp ?? []) + ($member ?? []) + $profile + $_GET;
 $phoneInput = preg_replace('/\D+/', '', field($input, 'phone'));
 if (strlen($phoneInput) === 11 && str_starts_with($phoneInput, '94')) {
     $phoneInput = '0' . substr($phoneInput, 2);
@@ -136,7 +140,7 @@ show_error($error);
             <div class="application-progress-line" aria-hidden="true"></div>
             <div class="application-progress-step"><span>04</span><div><strong>Review &amp; submit</strong><small>Send your application</small></div></div>
         </div>
-        <form method="post" action="<?= h($formAction) ?>" enctype="multipart/form-data">
+        <form id="membership-application-form" method="post" action="<?= h($formAction) ?>" enctype="multipart/form-data" novalidate>
             <?php csrf_input(); ?>
             <fieldset class="workspace-form-section">
                 <legend><i class="bi bi-mortarboard" aria-hidden="true"></i> Tier and qualifications</legend>
@@ -153,6 +157,7 @@ show_error($error);
                                     data-required-track="<?= h($tier['required_track']) ?>"
                                     data-min-qualification="<?= (int)$tier['min_qualification'] ?>"
                                     data-min-years="<?= (int)$tier['min_years'] ?>"
+                                    data-evidence-required="<?= !empty($tier['evidence_required']) ? '1' : '0' ?>"
                                     <?= field($input, 'tier_id') === (string)$tier['category_id'] ? 'selected' : '' ?>>
                                     <?= h($tier['name']) ?>
                                 </option>
@@ -197,6 +202,24 @@ show_error($error);
             <fieldset class="workspace-form-section">
                 <legend><i class="bi bi-person-vcard" aria-hidden="true"></i> Personal and contact details</legend>
                 <div class="row g-3">
+                    <div class="col-md-6">
+                        <label for="title" class="form-label">Title</label>
+                        <select id="title" name="title" class="form-select">
+                            <option value="">Choose a title (optional)</option>
+                            <?php foreach (['Mr', 'Mrs', 'Ms', 'Miss', 'Dr', 'Prof', 'Other'] as $titleOption): ?>
+                                <option value="<?= h($titleOption) ?>" <?= field($input, 'title') === $titleOption ? 'selected' : '' ?>><?= h($titleOption) ?></option>
+                            <?php endforeach; ?>
+                        </select>
+                    </div>
+                    <div class="col-md-6">
+                        <label for="gender" class="form-label">Gender</label>
+                        <select id="gender" name="gender" class="form-select">
+                            <option value="">Choose gender (optional)</option>
+                            <?php foreach (['Female', 'Male', 'Other', 'Prefer not to say'] as $genderOption): ?>
+                                <option value="<?= h($genderOption) ?>" <?= field($input, 'gender') === $genderOption ? 'selected' : '' ?>><?= h($genderOption) ?></option>
+                            <?php endforeach; ?>
+                        </select>
+                    </div>
                     <div class="col-md-6">
                         <label for="dob" class="form-label">Date of birth</label>
                         <input type="date" id="dob" name="dob" class="form-control" required min="1900-01-01"
@@ -308,10 +331,109 @@ show_error($error);
 <script>
 (() => {
     const phoneInput = document.getElementById('phone');
-    phoneInput.addEventListener('input', () => {
-        phoneInput.value = phoneInput.value.replace(/\D/g, '').slice(0, 10);
-    });
     const select = document.getElementById('tier_id');
+    const applicationForm = document.getElementById('membership-application-form');
+    const proofInput = document.getElementById('proof');
+    const qualificationDetailsInput = document.getElementById('qualification_details');
+    const qualificationLevelInput = document.getElementById('qualification_level');
+
+    if (!applicationForm || !select || !phoneInput || !qualificationDetailsInput || !qualificationLevelInput) {
+        return;
+    }
+
+    phoneInput.addEventListener('input', () => {
+        phoneInput.value = phoneInput.value.replace(/\\D/g, '').slice(0, 10);
+        phoneInput.setCustomValidity('');
+    });
+
+    const requiredFields = [
+        { id: 'tier_id', message: 'Please choose a membership tier.' },
+        { id: 'track', message: 'Please choose your professional background.' },
+        { id: 'qualification_level', message: 'Please choose your qualification level.' },
+        { id: 'years', message: 'Please enter your years of relevant experience.' },
+        { id: 'dob', message: 'Please enter your date of birth.' },
+        { id: 'address', message: 'Please enter your street address.' },
+        { id: 'city', message: 'Please enter your city.' },
+        { id: 'phone', message: 'Please enter your 10-digit telephone number starting with 0.' },
+        { id: 'profession', message: 'Please enter your occupation.' }
+    ].map(item => ({ ...item, element: document.getElementById(item.id) }));
+
+    function syncQualificationDetailsRequirement() {
+        const needsDetails = qualificationLevelInput.value !== '' && qualificationLevelInput.value !== '0';
+        qualificationDetailsInput.required = needsDetails;
+        qualificationDetailsInput.setCustomValidity(
+            needsDetails && !qualificationDetailsInput.value.trim()
+                ? 'Enter the name of your course or qualification and its institution.'
+                : ''
+        );
+    }
+
+    qualificationLevelInput.addEventListener('change', syncQualificationDetailsRequirement);
+    qualificationDetailsInput.addEventListener('input', syncQualificationDetailsRequirement);
+    syncQualificationDetailsRequirement();
+
+    // Clear custom errors as the user corrects each field.
+    requiredFields.forEach(({ element }) => {
+        if (!element) return;
+        element.addEventListener('input', () => element.setCustomValidity(''));
+        element.addEventListener('change', () => element.setCustomValidity(''));
+    });
+
+    applicationForm.addEventListener('submit', event => {
+        syncQualificationDetailsRequirement();
+
+        let firstInvalid = null;
+
+        for (const { element, message } of requiredFields) {
+            if (!element) continue;
+            let error = '';
+            if (!String(element.value ?? '').trim()) {
+                error = message;
+            } else if (element.id === 'phone' && !/^0[0-9]{9}$/.test(element.value.trim())) {
+                error = 'Enter exactly 10 digits starting with 0, for example 0712345678.';
+            } else if (element.id === 'years' &&
+                (!Number.isInteger(Number(element.value)) || Number(element.value) < 0 || Number(element.value) > 80)) {
+                error = 'Enter a whole number of years between 0 and 80.';
+            } else if (element.id === 'dob') {
+                const dob = new Date(`${element.value}T00:00:00`);
+                const today = new Date();
+                today.setHours(0, 0, 0, 0);
+                if (Number.isNaN(dob.getTime()) || dob > today || element.value < '1900-01-01') {
+                    error = 'Enter a valid date of birth that is not in the future.';
+                }
+            }
+            element.setCustomValidity(error);
+            if (error && !firstInvalid) firstInvalid = element;
+        }
+
+        if (qualificationDetailsInput.required && !qualificationDetailsInput.value.trim()) {
+            qualificationDetailsInput.setCustomValidity('Enter the name of your course or qualification and its institution.');
+            firstInvalid ||= qualificationDetailsInput;
+        } else {
+            qualificationDetailsInput.setCustomValidity('');
+        }
+
+        const selectedTier = select.selectedOptions[0];
+        const evidenceRequired = selectedTier && selectedTier.dataset.evidenceRequired === '1';
+        const evidenceAttached = proofInput && proofInput.files && proofInput.files.length > 0;
+        if (!firstInvalid && evidenceRequired && !evidenceAttached) {
+            event.preventDefault();
+            alert(`Supporting evidence is required for the ${selectedTier.textContent.trim()} membership tier. Please attach a PDF, JPG or PNG file (up to 2 MB).`);
+            proofInput.focus();
+            proofInput.scrollIntoView({ behavior: 'smooth', block: 'center' });
+            return;
+        }
+
+        if (firstInvalid) {
+            event.preventDefault();
+            applicationForm.classList.add('was-validated');
+            firstInvalid.focus();
+            firstInvalid.reportValidity();
+            firstInvalid.scrollIntoView({ behavior: 'smooth', block: 'center' });
+            return;
+        }
+    });
+
     const guides = [...document.querySelectorAll('[data-application-tier]')];
     const empty = document.getElementById('application-guide-empty');
     const track = document.getElementById('track');
@@ -335,7 +457,10 @@ show_error($error);
             option.disabled = !eligible;
             if (eligible) visibleCount++;
         }
-        if (qualification.value && qualification.selectedOptions[0]?.disabled) qualification.value = '';
+        // Clear a previously selected qualification if it is not valid for the new background.
+        if (qualification.value && qualification.selectedOptions[0]?.disabled) {
+            qualification.value = '';
+        }
         qualificationFilterStatus.textContent = !trackValue
             ? 'Choose a background to see qualification levels accepted by its available tiers.'
             : visibleCount
@@ -347,23 +472,15 @@ show_error($error);
         const qualificationValue = qualification.value;
         const yearsValue = years.value;
         const answersComplete = trackValue !== '' && qualificationValue !== '' && yearsValue !== '';
-        const currentValue = select.value;
-        let visibleCount = 0;
-        for (const option of tierOptions) {
+        const matchingTiers = tierOptions.filter(option => {
             const trackMatches = option.dataset.requiredTrack === 'Any' || option.dataset.requiredTrack === trackValue;
             const qualificationMatches = Number(qualificationValue) >= Number(option.dataset.minQualification);
             const yearsMatches = Number(yearsValue) >= Number(option.dataset.minYears);
-            const eligible = !answersComplete || (trackMatches && qualificationMatches && yearsMatches);
-            option.hidden = !eligible;
-            option.disabled = !eligible;
-            if (eligible) visibleCount++;
-        }
-        if (currentValue && select.selectedOptions[0]?.disabled) select.value = '';
+            return trackMatches && qualificationMatches && yearsMatches;
+        }).length;
         filterStatus.textContent = !answersComplete
-            ? `Showing all ${visibleCount} available tiers. Enter your background, qualification, and experience to filter by eligibility.`
-            : visibleCount
-                ? `${visibleCount} tier${visibleCount === 1 ? '' : 's'} match the eligibility details entered.`
-                : 'No tiers match these details yet. Review your background, qualification, and experience.';
+            ? 'Choose a tier and enter your background, qualification, and experience. Eligibility will be checked when you submit.'
+            : `${matchingTiers} tier${matchingTiers === 1 ? '' : 's'} match your details. You may still submit another tier; a failed check will be recorded as 0.`;
     }
     function filterTierGuide() {
         const selectedId = select.value;
@@ -420,8 +537,9 @@ show_error($error);
                     <span class="application-history-copy">
                         <strong><?= h($row['tier']) ?></strong>
                         <small>Application #<?= h($row['application_id']) ?> <span>·</span> <?= h($row['request_type']) ?> <span>·</span> Submitted <?= h(date_label($row['submitted_date'])) ?></small>
+                        <small><?= h($row['qualification'] ?: (QUALIFICATIONS[(int)$row['qualification_level']] ?? 'Qualification not provided')) ?> <span>·</span> <?= h(TRACKS[$row['professional_track']] ?? $row['professional_track']) ?> <span>·</span> <?= h($row['industry_experience']) ?> years' experience</small>
                     </span>
-                    <span class="application-history-status"><small>Status</small><?php state_badge($row['m_status']); ?></span>
+                    <span class="application-history-status"><small>Eligibility</small><?php if ($row['eligibility_result'] === null): ?><span class="badge text-bg-secondary">Not checked</span><?php elseif ((int)$row['eligibility_result'] === 1): ?><span class="badge text-bg-success">Passed</span><?php else: ?><span class="badge text-bg-danger">Failed</span><?php endif; ?><small class="mt-1">Status</small><?php state_badge($row['m_status']); ?></span>
                     <span class="application-history-arrow"><i class="bi bi-arrow-up-right" aria-hidden="true"></i></span>
                 </a></li>
             <?php endforeach; ?>

@@ -205,6 +205,9 @@ CREATE TABLE `members` (
 -- --------------------------------------------------------
 
 --
+-- --------------------------------------------------------
+
+--
 -- Table structure for table `membership_application`
 --
 
@@ -421,7 +424,15 @@ CREATE TABLE `users` (
   `failed_login_attempts` tinyint(3) UNSIGNED NOT NULL DEFAULT 0,
   `locked_until` datetime DEFAULT NULL,
   `password_reset_token_hash` char(64) DEFAULT NULL,
-  `password_reset_expires` datetime DEFAULT NULL
+  `password_reset_expires` datetime DEFAULT NULL,
+  `title` varchar(100) DEFAULT NULL,
+  `dob` date DEFAULT NULL,
+  `gender` varchar(255) DEFAULT NULL,
+  `address` varchar(255) DEFAULT NULL,
+  `city` varchar(255) DEFAULT NULL,
+  `phone` varchar(35) DEFAULT NULL,
+  `profession` varchar(255) DEFAULT NULL,
+  `organisation` varchar(255) DEFAULT NULL
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_general_ci;
 
 --

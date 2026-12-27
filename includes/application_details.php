@@ -8,7 +8,7 @@ function show_application(array $app, array $files): void
             <span class="application-detail-icon"><i class="bi bi-file-earmark-check" aria-hidden="true"></i></span>
             <div class="application-detail-title">
                 <span class="application-detail-kicker">APPLICATION OVERVIEW</span>
-                <h2><?= h($app['request_type']) ?> application <span>#<?= h($app['application_id']) ?></span></h2>
+                <h2><?= h($app['request_type']) ?> application</h2>
                 <p><?= h($app['tier']) ?> membership request · Submitted <?= h(date_label($app['submitted_date'])) ?></p>
             </div>
             <div class="application-detail-status"><?php state_badge($app['m_status']); ?></div>
@@ -16,16 +16,19 @@ function show_application(array $app, array $files): void
         <div class="application-detail-summary">
             <div><span>Membership tier</span><strong><?= h($app['tier']) ?></strong></div>
             <div><span>Quoted fee</span><strong><?= $app['quoted_fee'] === null ? 'Not set' : h(money($app['quoted_fee'])) ?></strong></div>
-            <div><span>Eligibility check</span><strong class="application-check-value"><i class="bi bi-check-circle-fill" aria-hidden="true"></i> <?= h(($app['eligibility_result'] ?? '') === 'Met' ? 'Passed' : ($app['eligibility_result'] ?? 'Unavailable')) ?></strong></div>
+            <div><span>Eligibility check</span><strong class="application-check-value"><i class="bi bi-check-circle-fill" aria-hidden="true"></i> <?= h($app['eligibility_result'] === null ? 'Not checked' : ((int)$app['eligibility_result'] === 1 ? 'Passed' : 'Failed')) ?></strong></div>
         </div>
     </section>
     <section class="workspace-panel application-detail-panel">
         <div class="application-detail-section-heading"><span class="workspace-icon"><i class="bi bi-mortarboard" aria-hidden="true"></i></span><div><h2>Eligibility and experience</h2><p>Details used for the automatic tier check.</p></div></div>
         <dl class="workspace-details application-detail-grid">
             <div><dt>Qualification</dt><dd><?= h($app['qualification'] ?: 'Not provided') ?></dd></div>
+            <div><dt>Qualification level</dt><dd><?= h(QUALIFICATIONS[(int)$app['qualification_level']] ?? 'Not provided') ?></dd></div>
             <div><dt>Years of experience</dt><dd><?= h($app['industry_experience'] ?? '0') ?></dd></div>
             <div><dt>Professional background</dt><dd><?= h(TRACKS[$app['professional_track']] ?? $app['professional_track']) ?></dd></div>
             <div><dt>Profession</dt><dd><?= h($app['profession'] ?: 'Not provided') ?></dd></div>
+            <div><dt>Title</dt><dd><?= h($app['title'] ?: 'Not provided') ?></dd></div>
+            <div><dt>Gender</dt><dd><?= h($app['gender'] ?: 'Not provided') ?></dd></div>
             <div><dt>Employer or institution</dt><dd><?= h($app['organisation'] ?: 'Not provided') ?></dd></div>
             <div><dt>Application type</dt><dd><?= h($app['request_type']) ?></dd></div>
         </dl>

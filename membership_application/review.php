@@ -69,6 +69,7 @@ $like = '%' . $search . '%';
 $page = whole_number(field($_GET, 'page'), 1, 100000) ?? 1;
 $apps = $conn->execute_query(
     "SELECT a.application_id, a.m_status, a.request_type, a.submitted_date,
+            a.qualification, a.qualification_level, a.professional_track, a.industry_experience, a.eligibility_result,
             CONCAT(u.f_name, ' ', u.l_name) AS applicant, u.user_no, c.name AS tier
      FROM membership_application a JOIN users u ON u.user_id = a.user_id
      JOIN membership_category c ON c.category_id = a.m_category_id
@@ -101,13 +102,17 @@ workspace_start('Membership applications', $account, 'membership_application/rev
     <?php if (!$apps): ?><p class="mb-0 text-secondary">No applications match your filters.</p><?php else: ?>
         <div class="table-responsive">
             <table class="table">
-                <thead><tr><th>Application</th><th>Applicant</th><th>Type</th><th>Tier</th><th>Submitted</th><th>Status</th></tr></thead>
+                <thead><tr><th>Application</th><th>Applicant</th><th>Type</th><th>Tier</th><th>Qualification</th><th>Background</th><th>Experience</th><th>Eligibility</th><th>Submitted</th><th>Status</th></tr></thead>
                 <tbody>
                     <?php foreach (array_slice($apps, 0, 50) as $app): ?>
                         <tr>
                             <td><a href="?id=<?= h($app['application_id']) ?>">#<?= h($app['application_id']) ?></a></td>
                             <td><?= h($app['applicant']) ?> <span class="small text-secondary"><?= h($app['user_no']) ?></span></td>
                             <td><?= h($app['request_type']) ?></td><td><?= h($app['tier']) ?></td>
+                            <td><?= h($app['qualification'] ?: (QUALIFICATIONS[(int)$app['qualification_level']] ?? 'Not provided')) ?></td>
+                            <td><?= h(TRACKS[$app['professional_track']] ?? $app['professional_track']) ?></td>
+                            <td><?= h($app['industry_experience']) ?> years</td>
+                            <td><?php if ($app['eligibility_result'] === null): ?><span class="badge text-bg-secondary">Not checked</span><?php elseif ((int)$app['eligibility_result'] === 1): ?><span class="badge text-bg-success">Passed</span><?php else: ?><span class="badge text-bg-danger">Failed</span><?php endif; ?></td>
                             <td><?= h(date_label($app['submitted_date'])) ?></td><td><?php state_badge($app['m_status']); ?></td>
                         </tr>
                     <?php endforeach; ?>
