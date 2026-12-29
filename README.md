@@ -30,7 +30,7 @@ Use your email or generated user number to sign in. Use separate browser profile
 | `memberships/` | `membership_view.php` or `membership_list.php` | Create a membership by verifying an approved application’s payment, view the record, edit member details, and cancel |
 | `subscription/` | `subscription_list.php` | Create renewal requests, view periods, change pending request notes, and withdraw requests. Upgrades and reactivations start with an application |
 | `payments/` | `payment_list.php` | Record, view, edit, or withdraw unverified payments. Staff verify payments and issue PDF documents |
-| `email__templates/` | `template_list.php` and `reminders.php` | Create, read, edit, soft-delete, or restore templates, run the reminder batch, and view delivery status |
+| `email__templates/` | `template_list.php` and `reminder_management.php` | Create, read, edit, soft-delete, or restore templates, run the reminder batch, and view delivery status |
 | `audit_logs/` | `audit_list.php` | Read automatic events, create or edit manager notes, and soft-delete or restore entries |
 | `admin/` | `settings.php` and `reports.php` | Update the reminder schedule, grace period, and account roles. View membership counts, verified collections, and export CSV |
 
@@ -46,13 +46,13 @@ The included fees and eligibility thresholds are examples. Edit them under **Mem
 
 ### Run the reminder batch
 
-As a manager or staff member, choose **Run batch now** on the dashboard or under **Operations → Renewal reminders**. The batch queues reminders 30, 7, and 1 day before expiry by default. Once PHP mail is configured, it also processes up to 250 queued or failed emails per run. This may include notices for applications and payments. Configure PHP mail delivery in XAMPP’s `php.ini`, set `MEMBERSHIP_MAIL_FROM` for Apache to enable sending from the portal. For command-line or scheduled delivery, set it for the account that runs the job and use:
+As a manager or staff member, choose **Run batch now** on the dashboard or under **Operations → Renewal reminders**. The batch queues reminders 30, 7, and 1 day before expiry by default. Once SMTP is configured, it processes up to 250 queued or failed renewal reminder emails per run. Registration notifications are attempted immediately after the account is created and are recorded in the email archive; they are not sent by the reminder batch. This project sends through PHPMailer SMTP (it does not use PHP’s `mail()` function). Configure these environment variables for the Apache process: `MEMBERSHIP_MAIL_FROM` (the sender address), `MEMBERSHIP_SMTP_USERNAME` (your SMTP login email), and `MEMBERSHIP_SMTP_PASSWORD` (your SMTP app password). Optional settings are `MEMBERSHIP_SMTP_HOST` (defaults to `smtp.gmail.com`), `MEMBERSHIP_SMTP_PORT` (defaults to `587` for TLS), and `MEMBERSHIP_SMTP_ENCRYPTION` (defaults to `tls`). After changing Windows environment variables, restart Apache so PHP can read them. For Gmail, use a Google App Password rather than your normal account password. For command-line or scheduled delivery, set it for the account that runs the job and use:
 
 ```powershell
 & 'C:\xampp\php\php.exe' -c 'C:\xampp\php\php.ini' email__templates/send_reminders.php
 ```
 
-For a daily run, use Windows Task Scheduler with the absolute script path. Membership status is calculated from dates when pages load. The **Renewal reminders** page shows which messages are queued, sent or failed.
+For a daily run, use Windows Task Scheduler with the absolute script path. Membership status is calculated from dates when pages load. The **Renewal reminders** page shows which messages are queued, sent or failed. The reminder batch is limited to renewal reminder records. Registration and other transactional notifications must use their immediate notification flow.
 
 For a database created from the exact original schema-only SQL, `db/upgrade_from_original.sql` applies the changes after a backup. For a database you have already customized, use a new database for this copy and compare the existing tables before transferring your data.
 

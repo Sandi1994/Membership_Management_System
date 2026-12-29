@@ -6,13 +6,13 @@ if (PHP_SAPI !== 'cli') {
 }
 
 require_once __DIR__ . '/../config/config.php';
-require_once __DIR__ . '/../includes/reminders.php';
+require_once __DIR__ . '/../includes/email_service.php';
 
 try {
     $due = queue_reminders($conn);
     echo "New renewal reminders queued: $due", PHP_EOL;
     if ($mailFrom === '') {
-        echo 'Email is queued. Configure MEMBERSHIP_MAIL_FROM and PHP mail delivery to send.', PHP_EOL;
+        echo 'Email is queued. Configure MEMBERSHIP_MAIL_FROM, MEMBERSHIP_SMTP_USERNAME and MEMBERSHIP_SMTP_PASSWORD for SMTP delivery.', PHP_EOL;
         exit;
     }
     $counts = dispatch_mail($conn, $mailFrom);

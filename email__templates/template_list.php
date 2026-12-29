@@ -14,7 +14,7 @@ workspace_start('Email templates', $account, 'email__templates/template_list.php
     <div class="d-flex gap-2 flex-wrap mb-3">
         <a class="btn btn-success" href="template_create.php">Create template</a>
         <a class="btn btn-outline-success" href="?status=<?= $state === 'active' ? 'deleted' : 'active' ?>"><?= $state === 'active' ? 'View deleted' : 'View active' ?></a>
-        <a class="btn btn-outline-success" href="reminders.php">Reminders and email history</a>
+        <a class="btn btn-outline-success" href="reminder_management.php">Reminders and email history</a>
     </div>
     <?php if (!$templates): ?><p class="mb-0 text-secondary">No <?= h($state) ?> templates.</p><?php else: ?>
         <div class="table-responsive">

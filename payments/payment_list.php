@@ -4,6 +4,7 @@ require_once __DIR__ . '/../config/config.php';
 require_once __DIR__ . '/../includes/account.php';
 require_once __DIR__ . '/../includes/payments.php';
 require_once __DIR__ . '/../includes/workspace.php';
+require_once __DIR__ . '/../includes/email_service.php';
 
 $account = require_account($conn, '../', [NON_MEMBER, MEMBER, MANAGER, STAFF]);
 $office = in_array((int)$account['role_id'], [MANAGER, STAFF], true);
@@ -20,7 +21,21 @@ if (isset($_GET['id'])) {
     if ($_SERVER['REQUEST_METHOD'] === 'POST') {
         try {
             check_form_token();
-            verify_payment($conn, $account, $id, field($_POST, 'decision'), field($_POST, 'notes'));
+            $decision = field($_POST, 'decision');
+            verify_payment($conn, $account, $id, $decision, field($_POST, 'notes'));
+            try {
+                $emailStatus = send_notification_now(
+                    $conn,
+                    (int)$payment['user_id'],
+                    'payment:' . $id . ':' . $decision,
+                    $mailFrom
+                );
+                if ($emailStatus === 'Failed') {
+                    error_log('Payment decision email failed for payment ID ' . $id);
+                }
+            } catch (Throwable $mailError) {
+                error_log('Payment decision email: ' . $mailError->getMessage());
+            }
             flash_redirect('payment_list.php?id=' . $id, 'Payment decision saved.');
         } catch (Throwable $failure) {
             $error = request_error($failure);

@@ -4,6 +4,7 @@ session_start();
 require_once __DIR__ . '/../config/config.php';
 require_once __DIR__ . '/../includes/workspace.php';
 require_once __DIR__ . '/../includes/membership.php';
+require_once __DIR__ . '/../includes/email_service.php';
 
 form_token();
 $error = '';
@@ -20,9 +21,14 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
         validate_account_details($f_name, $l_name, $email, $password);
         $user = create_account($conn, $f_name, $l_name, $email, $password, NON_MEMBER);
         try {
-            notify_member($conn, $user + ['f_name' => $f_name, 'l_name' => $l_name], 'registered:' . $user['user_id'],
+            $notificationKey = 'registered:' . $user['user_id'];
+            notify_member($conn, $user + ['f_name' => $f_name, 'l_name' => $l_name], $notificationKey,
                 'Membership account created', 'Your account is ready. Sign in to apply for membership.',
                 event: 'Member Registration');
+            $emailStatus = send_notification_now($conn, (int)$user['user_id'], $notificationKey, $mailFrom);
+            if ($emailStatus === 'Failed') {
+                error_log('Registration email delivery failed for user ID ' . (int)$user['user_id'] . '.');
+            }
         } catch (Throwable $mailError) {
             error_log('Registration message: ' . $mailError->getMessage());
         }

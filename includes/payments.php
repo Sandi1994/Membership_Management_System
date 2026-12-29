@@ -62,7 +62,9 @@ function record_payment(mysqli $conn, int $userId, array $posted): int
              VALUES (?, ?, ?, ?, NOW(), 'Pending', ?, ?, ?)",
             [$subscriptionId, $methodId, $pending['fee_due'], $reference, ...($proof ?? ['', null, null])]
         );
-        return (int)$conn->insert_id;
+        $paymentId = (int)$conn->insert_id;
+        audit($conn, $userId, $userId, 'Payment submitted', 'payments', $paymentId, null, 'Pending');
+        return $paymentId;
     });
 }
 
@@ -124,6 +126,15 @@ function verify_payment(mysqli $conn, array $staff, int $id, string $decision, s
                 'INSERT INTO payment_receipts (payment_id, receipt_no, issued_at, issued_by) VALUES (?, ?, NOW(), ?)',
                 [$id, 'RCPT-' . str_pad((string)$id, 6, '0', STR_PAD_LEFT), $actor]
             );
+            if (!empty($payment['application_id'])) {
+                $conn->execute_query(
+                    "UPDATE membership_application
+                     SET m_status = 'Approved', approved_by = ?, approved_date = NOW(),
+                         remarks = 'Payment verified and membership activated.'
+                     WHERE application_id = ? AND m_status = 'Checked'",
+                    [$actor, (int)$payment['application_id']]
+                );
+            }
         }
 
         $conn->execute_query(

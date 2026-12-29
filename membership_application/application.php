@@ -3,6 +3,7 @@
 require_once __DIR__ . '/../config/config.php';
 require_once __DIR__ . '/../includes/account.php';
 require_once __DIR__ . '/../includes/membership.php';
+require_once __DIR__ . '/../includes/email_service.php';
 require_once __DIR__ . '/../includes/workspace.php';
 require_once __DIR__ . '/../includes/application_details.php';
 
@@ -26,6 +27,23 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
     try {
         check_form_token();
         $created = submit_application($conn, $userId, $_POST, $editingApplication ? $id : null);
+        // Send the application submission email immediately after saving.
+        if (!$editingApplication) {
+            try {
+                $emailStatus = send_notification_now(
+                    $conn,
+                    $userId,
+                    'application:' . $created . ':submitted',
+                    $mailFrom
+                );
+
+                if ($emailStatus === 'Failed') {
+                    error_log('Application submission email failed for application ID ' . $created);
+                }
+            } catch (Throwable $mailError) {
+                error_log('Application submission email: ' . $mailError->getMessage());
+            }
+        }
         flash_redirect('application.php?id=' . $created,
             $editingApplication ? 'Application updated.' : 'Application submitted. Staff will review your details.');
     } catch (Throwable $failure) {
@@ -48,12 +66,75 @@ if (isset($_GET['id']) && !$editingApplication) {
             <a class="btn btn-success" href="application_edit.php?id=<?= $id ?>">Edit application</a>
         <?php endif; ?>
         <?php if (in_array($app['m_status'], ['Pending', 'Checked'], true) || $app['payment_stage'] === 'Pending'): ?>
-            <a class="btn btn-outline-danger" href="application_delete.php?id=<?= $id ?>">Withdraw application</a>
+            <button class="btn btn-outline-danger" type="button" id="openWithdrawApplicationModal">
+                Withdraw application
+            </button>
         <?php endif; ?>
         <?php if ($app['payment_stage'] === 'Pending'): ?>
             <a class="btn btn-success" href="../payments/payment_create.php">Continue to payment</a>
         <?php endif; ?>
     </div>
+
+    <?php if (in_array($app['m_status'], ['Pending', 'Checked'], true) || $app['payment_stage'] === 'Pending'): ?>
+        <div class="modal fade" id="withdrawApplicationModal" tabindex="-1"
+             aria-labelledby="withdrawApplicationModalLabel" aria-hidden="true">
+            <div class="modal-dialog modal-dialog-centered">
+                <div class="modal-content border-0 shadow">
+                    <div class="modal-header">
+                        <div class="d-flex align-items-center gap-2">
+                            <span class="workspace-icon workspace-icon-gold">
+                                <i class="bi bi-exclamation-triangle" aria-hidden="true"></i>
+                            </span>
+                            <h2 class="modal-title fs-5" id="withdrawApplicationModalLabel">Withdraw application?</h2>
+                        </div>
+                        <button type="button" class="btn-close" data-bs-dismiss="modal" aria-label="Close"></button>
+                    </div>
+                    <div class="modal-body">
+                        <p class="mb-2">Are you sure you want to withdraw your
+                            <strong><?= h($app['tier']) ?></strong> membership application?</p>
+                        <p class="text-secondary small mb-0">
+                            Your application will remain in your application history, but it will no longer be processed.
+                        </p>
+                    </div>
+                    <div class="modal-footer">
+                        <button type="button" class="btn btn-outline-success" data-bs-dismiss="modal">Cancel</button>
+                        <form method="post" action="application_delete.php?id=<?= $id ?>" class="m-0">
+                            <?php csrf_input(); ?>
+                            <button type="submit" class="btn btn-danger">
+                                <i class="bi bi-trash3 me-1" aria-hidden="true"></i> Yes, withdraw application
+                            </button>
+                        </form>
+                    </div>
+                </div>
+            </div>
+        </div>
+        <script>
+        (() => {
+            const trigger = document.getElementById('openWithdrawApplicationModal');
+            const modalElement = document.getElementById('withdrawApplicationModal');
+            if (!trigger || !modalElement) return;
+
+            trigger.addEventListener('click', (event) => {
+                event.preventDefault();
+                event.stopPropagation();
+                if (window.bootstrap && window.bootstrap.Modal) {
+                    window.bootstrap.Modal.getOrCreateInstance(modalElement).show();
+                } else {
+                    // Fallback: load the modal's visible state if Bootstrap's JS API is unavailable.
+                    modalElement.classList.add('show');
+                    modalElement.style.display = 'block';
+                    modalElement.removeAttribute('aria-hidden');
+                    document.body.classList.add('modal-open');
+                    const backdrop = document.createElement('div');
+                    backdrop.className = 'modal-backdrop fade show';
+                    backdrop.dataset.withdrawBackdrop = '1';
+                    document.body.appendChild(backdrop);
+                }
+            });
+        })();
+        </script>
+    <?php endif; ?>
+
     <?php
     workspace_end();
     exit;
@@ -66,9 +147,16 @@ $open = open_application($conn, $userId);
 $type = allowed_request($terms, $status);
 $tiers = $type && (!$open || $editApp) ? eligible_tiers($conn, $type, $terms['current']) : [];
 $applications = $conn->execute_query(
-    'SELECT a.application_id, a.request_type, a.m_status, a.submitted_date, a.qualification, a.qualification_level, a.professional_track, a.industry_experience, a.eligibility_result, c.name AS tier
-     FROM membership_application a JOIN membership_category c ON c.category_id = a.m_category_id
-     WHERE a.user_id = ? ORDER BY a.application_id DESC',
+    "SELECT a.application_id, a.request_type, a.m_status, a.submitted_date, a.qualification,
+            a.qualification_level, a.professional_track, a.industry_experience, a.eligibility_result,
+            c.name AS tier, p.status AS payment_status
+     FROM membership_application a
+     JOIN membership_category c ON c.category_id = a.m_category_id
+     LEFT JOIN membership_subscription s ON s.application_id = a.application_id
+     LEFT JOIN payments p ON p.payment_id = (
+         SELECT MAX(p2.payment_id) FROM payments p2 WHERE p2.subscription_id = s.subscription_id
+     )
+     WHERE a.user_id = ? ORDER BY a.application_id DESC",
     [$userId]
 )->fetch_all(MYSQLI_ASSOC);
 
@@ -92,13 +180,21 @@ $profile = $conn->execute_query(
      FROM users WHERE user_id = ?', [$userId]
 )->fetch_assoc() ?: [];
 $input = $_POST + $prefill + ($editApp ?? []) + ($member ?? []) + $profile + $_GET;
+$existingEvidence = $editApp
+    ? ($conn->execute_query(
+        'SELECT doc_id, file_path, mime_type FROM application_documents
+         WHERE application_id = ? AND is_deleted = 0 AND file_content IS NOT NULL
+         ORDER BY doc_id DESC LIMIT 1',
+        [$id]
+    )->fetch_assoc() ?: null)
+    : null;
 $phoneInput = preg_replace('/\D+/', '', field($input, 'phone'));
 if (strlen($phoneInput) === 11 && str_starts_with($phoneInput, '94')) {
     $phoneInput = '0' . substr($phoneInput, 2);
 }
 $formAction = $editingApplication ? 'application_edit.php?id=' . $id : 'application.php';
 
-workspace_start($editingApplication ? 'Edit application #' . $id : 'My applications', $account,
+workspace_start($editingApplication ? 'Edit application ' . application_reference($id) : 'My applications', $account,
     'membership_application/application.php', description: 'Check request status or apply for a membership tier.');
 show_error($error);
 ?>
@@ -140,7 +236,7 @@ show_error($error);
             <div class="application-progress-line" aria-hidden="true"></div>
             <div class="application-progress-step"><span>04</span><div><strong>Review &amp; submit</strong><small>Send your application</small></div></div>
         </div>
-        <form id="membership-application-form" method="post" action="<?= h($formAction) ?>" enctype="multipart/form-data" novalidate>
+        <form id="membership-application-form" method="post" action="<?= h($formAction) ?>" enctype="multipart/form-data">
             <?php csrf_input(); ?>
             <fieldset class="workspace-form-section">
                 <legend><i class="bi bi-mortarboard" aria-hidden="true"></i> Tier and qualifications</legend>
@@ -258,8 +354,18 @@ show_error($error);
                 <div class="row g-3">
                     <div class="col-12">
                         <label for="proof" class="form-label">Supporting evidence</label>
+                        <?php if ($existingEvidence): ?>
+                            <div class="alert alert-success d-flex flex-wrap align-items-center justify-content-between gap-2 mb-2" role="status">
+                                <span><i class="bi bi-file-earmark-check me-1" aria-hidden="true"></i>
+                                    Existing attachment: <strong><?= h($existingEvidence['file_path']) ?></strong>
+                                </span>
+                                <a class="btn btn-sm btn-outline-success" href="../payments/download.php?kind=application&amp;id=<?= (int)$existingEvidence['doc_id'] ?>" target="_blank" rel="noopener">View attachment</a>
+                            </div>
+                        <?php elseif ($editApp): ?>
+                            <p class="form-text mb-2">No supporting attachment is currently saved for this application.</p>
+                        <?php endif; ?>
                         <input type="file" name="proof" id="proof" class="form-control" accept=".pdf,.jpg,.jpeg,.png" aria-describedby="proof-help">
-                        <div class="form-text" id="proof-help">One PDF, JPG or PNG up to 2 MB. <?= $editApp ? 'Leave blank to keep your evidence for the same tier.' : 'Check the tier guide to see if evidence is required.' ?></div>
+                        <div class="form-text" id="proof-help">One PDF, JPG or PNG up to 2 MB. <?= $existingEvidence ? 'Leave blank to keep the existing attachment, or choose a new file to replace it.' : ($editApp ? 'Upload supporting evidence if required for the selected tier.' : 'Check the tier guide to see if evidence is required.') ?></div>
                     </div>
 
                 </div>
@@ -331,38 +437,25 @@ show_error($error);
 <script>
 (() => {
     const phoneInput = document.getElementById('phone');
+    phoneInput.addEventListener('input', () => {
+        phoneInput.value = phoneInput.value.replace(/\D/g, '').slice(0, 10);
+    });
     const select = document.getElementById('tier_id');
     const applicationForm = document.getElementById('membership-application-form');
     const proofInput = document.getElementById('proof');
+
+    // Validate the complete form before allowing submission. Native HTML
+    // required/pattern/min/max rules are checked explicitly so the user always
+    // receives feedback, even if other page scripts interfere with submission.
     const qualificationDetailsInput = document.getElementById('qualification_details');
     const qualificationLevelInput = document.getElementById('qualification_level');
 
-    if (!applicationForm || !select || !phoneInput || !qualificationDetailsInput || !qualificationLevelInput) {
-        return;
-    }
-
-    phoneInput.addEventListener('input', () => {
-        phoneInput.value = phoneInput.value.replace(/\\D/g, '').slice(0, 10);
-        phoneInput.setCustomValidity('');
-    });
-
-    const requiredFields = [
-        { id: 'tier_id', message: 'Please choose a membership tier.' },
-        { id: 'track', message: 'Please choose your professional background.' },
-        { id: 'qualification_level', message: 'Please choose your qualification level.' },
-        { id: 'years', message: 'Please enter your years of relevant experience.' },
-        { id: 'dob', message: 'Please enter your date of birth.' },
-        { id: 'address', message: 'Please enter your street address.' },
-        { id: 'city', message: 'Please enter your city.' },
-        { id: 'phone', message: 'Please enter your 10-digit telephone number starting with 0.' },
-        { id: 'profession', message: 'Please enter your occupation.' }
-    ].map(item => ({ ...item, element: document.getElementById(item.id) }));
-
     function syncQualificationDetailsRequirement() {
-        const needsDetails = qualificationLevelInput.value !== '' && qualificationLevelInput.value !== '0';
-        qualificationDetailsInput.required = needsDetails;
+        // Level 0 represents no formal finance qualification; all other levels
+        // require the qualification/course name and institution.
+        qualificationDetailsInput.required = qualificationLevelInput.value !== '' && qualificationLevelInput.value !== '0';
         qualificationDetailsInput.setCustomValidity(
-            needsDetails && !qualificationDetailsInput.value.trim()
+            qualificationDetailsInput.required && !qualificationDetailsInput.value.trim()
                 ? 'Enter the name of your course or qualification and its institution.'
                 : ''
         );
@@ -372,65 +465,39 @@ show_error($error);
     qualificationDetailsInput.addEventListener('input', syncQualificationDetailsRequirement);
     syncQualificationDetailsRequirement();
 
-    // Clear custom errors as the user corrects each field.
-    requiredFields.forEach(({ element }) => {
-        if (!element) return;
-        element.addEventListener('input', () => element.setCustomValidity(''));
-        element.addEventListener('change', () => element.setCustomValidity(''));
-    });
-
     applicationForm.addEventListener('submit', event => {
         syncQualificationDetailsRequirement();
 
-        let firstInvalid = null;
-
-        for (const { element, message } of requiredFields) {
-            if (!element) continue;
-            let error = '';
-            if (!String(element.value ?? '').trim()) {
-                error = message;
-            } else if (element.id === 'phone' && !/^0[0-9]{9}$/.test(element.value.trim())) {
-                error = 'Enter exactly 10 digits starting with 0, for example 0712345678.';
-            } else if (element.id === 'years' &&
-                (!Number.isInteger(Number(element.value)) || Number(element.value) < 0 || Number(element.value) > 80)) {
-                error = 'Enter a whole number of years between 0 and 80.';
-            } else if (element.id === 'dob') {
-                const dob = new Date(`${element.value}T00:00:00`);
-                const today = new Date();
-                today.setHours(0, 0, 0, 0);
-                if (Number.isNaN(dob.getTime()) || dob > today || element.value < '1900-01-01') {
-                    error = 'Enter a valid date of birth that is not in the future.';
-                }
+        // Stop empty or invalid submissions and take the user to the first
+        // field that needs attention.
+        if (!applicationForm.checkValidity()) {
+            event.preventDefault();
+            event.stopPropagation();
+            applicationForm.classList.add('was-validated');
+            const firstInvalid = applicationForm.querySelector(':invalid');
+            if (firstInvalid) {
+                firstInvalid.focus();
+                firstInvalid.reportValidity();
+                firstInvalid.scrollIntoView({ behavior: 'smooth', block: 'center' });
             }
-            element.setCustomValidity(error);
-            if (error && !firstInvalid) firstInvalid = element;
+            return;
         }
 
-        if (qualificationDetailsInput.required && !qualificationDetailsInput.value.trim()) {
-            qualificationDetailsInput.setCustomValidity('Enter the name of your course or qualification and its institution.');
-            firstInvalid ||= qualificationDetailsInput;
-        } else {
-            qualificationDetailsInput.setCustomValidity('');
-        }
-
+        // Give an immediate, clear alert when the selected tier requires evidence.
+        // Server-side validation in submit_application() remains the final safeguard.
         const selectedTier = select.selectedOptions[0];
         const evidenceRequired = selectedTier && selectedTier.dataset.evidenceRequired === '1';
-        const evidenceAttached = proofInput && proofInput.files && proofInput.files.length > 0;
-        if (!firstInvalid && evidenceRequired && !evidenceAttached) {
+        const newEvidenceSelected = proofInput && proofInput.files && proofInput.files.length > 0;
+        // File inputs are empty on page load, even when an attachment is already saved.
+        // During editing, count the saved attachment as evidence as well.
+        const existingEvidenceAvailable = <?= $existingEvidence ? 'true' : 'false' ?>;
+        const evidenceAttached = newEvidenceSelected || existingEvidenceAvailable;
+
+        if (evidenceRequired && !evidenceAttached) {
             event.preventDefault();
-            alert(`Supporting evidence is required for the ${selectedTier.textContent.trim()} membership tier. Please attach a PDF, JPG or PNG file (up to 2 MB).`);
+            alert(`Supporting evidence is required for the ${selectedTier.textContent.trim()} membership tier. Please attach a PDF, JPG or PNG file (up to 2 MB) before submitting your application.`);
             proofInput.focus();
             proofInput.scrollIntoView({ behavior: 'smooth', block: 'center' });
-            return;
-        }
-
-        if (firstInvalid) {
-            event.preventDefault();
-            applicationForm.classList.add('was-validated');
-            firstInvalid.focus();
-            firstInvalid.reportValidity();
-            firstInvalid.scrollIntoView({ behavior: 'smooth', block: 'center' });
-            return;
         }
     });
 
@@ -443,30 +510,44 @@ show_error($error);
     const tierOptions = [...select.options].filter(option => option.value !== '');
     const qualificationFilterStatus = document.getElementById('qualification-filter-status');
     const qualificationOptions = [...qualification.options].filter(option => option.value !== '');
+
     function filterQualificationChoices() {
         const trackValue = track.value;
+
         const compatibleTiers = tierOptions.filter(option =>
-            !trackValue || option.dataset.requiredTrack === 'Any' || option.dataset.requiredTrack === trackValue
+            !trackValue ||
+            option.dataset.requiredTrack === 'Any' ||
+            option.dataset.requiredTrack === trackValue
         );
+
         let visibleCount = 0;
+
         for (const option of qualificationOptions) {
-            const eligible = !trackValue || compatibleTiers.some(tier =>
-                Number(option.value) >= Number(tier.dataset.minQualification)
-            );
+            const eligible =
+                !trackValue ||
+                compatibleTiers.length === 0 ||
+                compatibleTiers.some(tier =>
+                    Number(option.value) >= Number(tier.dataset.minQualification)
+                );
+
             option.hidden = !eligible;
             option.disabled = !eligible;
+
             if (eligible) visibleCount++;
         }
-        // Clear a previously selected qualification if it is not valid for the new background.
-        if (qualification.value && qualification.selectedOptions[0]?.disabled) {
+
+        if (qualification.value &&
+            qualification.selectedOptions[0]?.disabled) {
             qualification.value = '';
         }
+
         qualificationFilterStatus.textContent = !trackValue
             ? 'Choose a background to see qualification levels accepted by its available tiers.'
-            : visibleCount
-                ? `${visibleCount} qualification level${visibleCount === 1 ? '' : 's'} can meet at least one available tier for this background.`
-                : 'No qualification levels are currently available for tiers matching this background.';
+            : compatibleTiers.length === 0
+                ? 'No tiers currently match this background. You can still select your qualification and submit for review.'
+                : `${visibleCount} qualification level${visibleCount === 1 ? '' : 's'} can meet at least one available tier for this background.`;
     }
+
     function filterTierChoices() {
         const trackValue = track.value;
         const qualificationValue = qualification.value;
@@ -536,10 +617,18 @@ show_error($error);
                     <span class="application-history-file-icon"><i class="bi bi-file-earmark-text" aria-hidden="true"></i></span>
                     <span class="application-history-copy">
                         <strong><?= h($row['tier']) ?></strong>
-                        <small>Application #<?= h($row['application_id']) ?> <span>·</span> <?= h($row['request_type']) ?> <span>·</span> Submitted <?= h(date_label($row['submitted_date'])) ?></small>
+                        <small><?= h(application_reference((int)$row['application_id'])) ?> <span>·</span> <?= h($row['request_type']) ?> <span>·</span> Submitted <?= h(date_label($row['submitted_date'])) ?></small>
                         <small><?= h($row['qualification'] ?: (QUALIFICATIONS[(int)$row['qualification_level']] ?? 'Qualification not provided')) ?> <span>·</span> <?= h(TRACKS[$row['professional_track']] ?? $row['professional_track']) ?> <span>·</span> <?= h($row['industry_experience']) ?> years' experience</small>
                     </span>
-                    <span class="application-history-status"><small>Eligibility</small><?php if ($row['eligibility_result'] === null): ?><span class="badge text-bg-secondary">Not checked</span><?php elseif ((int)$row['eligibility_result'] === 1): ?><span class="badge text-bg-success">Passed</span><?php else: ?><span class="badge text-bg-danger">Failed</span><?php endif; ?><small class="mt-1">Status</small><?php state_badge($row['m_status']); ?></span>
+                    <span class="application-history-status">
+                        <small>Eligibility</small>
+                        <?php if ($row['eligibility_result'] === null): ?><span class="badge text-bg-secondary">Not checked</span><?php elseif ((int)$row['eligibility_result'] === 1): ?><span class="badge text-bg-success">Passed</span><?php else: ?><span class="badge text-bg-danger">Failed</span><?php endif; ?>
+                        <small class="mt-1">Application progress</small>
+                        <?php if ($row['m_status'] === 'Checked'): ?><span class="badge text-bg-info">Awaiting payment</span>
+                        <?php elseif ($row['m_status'] === 'Approved'): ?><span class="badge text-bg-success">Membership active</span>
+                        <?php else: ?><?php state_badge($row['m_status']); ?><?php endif; ?>
+                        <?php if ($row['payment_status'] && $row['payment_status'] !== 'Success'): ?><small class="mt-1">Payment: <?= h($row['payment_status']) ?></small><?php endif; ?>
+                    </span>
                     <span class="application-history-arrow"><i class="bi bi-arrow-up-right" aria-hidden="true"></i></span>
                 </a></li>
             <?php endforeach; ?>

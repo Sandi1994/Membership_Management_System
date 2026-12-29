@@ -9,7 +9,12 @@ function show_application(array $app, array $files): void
             <div class="application-detail-title">
                 <span class="application-detail-kicker">APPLICATION OVERVIEW</span>
                 <h2><?= h($app['request_type']) ?> application</h2>
-                <p><?= h($app['tier']) ?> membership request · Submitted <?= h(date_label($app['submitted_date'])) ?></p>
+                <p>
+                    Application Reference:
+                    <strong><?= h(application_reference((int)$app['application_id'])) ?></strong>
+                    · <?= h($app['tier']) ?> membership request
+                    · Submitted <?= h(date_label($app['submitted_date'])) ?>
+                </p>
             </div>
             <div class="application-detail-status"><?php state_badge($app['m_status']); ?></div>
         </div>
@@ -61,21 +66,70 @@ function show_application(array $app, array $files): void
             </div>
         <?php endif; ?>
     </section>
+    <?php
+    $applicationRejected = ($app['m_status'] ?? '') === 'Rejected';
+    $staffCleared = in_array(($app['m_status'] ?? ''), ['Checked', 'Approved'], true);
+    $paymentStatus = $app['payment_status'] ?? null;
+    $paymentSubmitted = !empty($app['payment_id']);
+    $paymentVerified = $paymentStatus === 'Success';
+    $subscriptionActive = ($app['payment_stage'] ?? '') === 'Active';
+    ?>
     <section class="workspace-panel application-review-panel">
-        <div class="application-detail-section-heading"><span class="workspace-icon"><i class="bi bi-signpost-split" aria-hidden="true"></i></span><div><h2>Review history</h2><p>Track progress from staff check to manager decision.</p></div></div>
+        <div class="application-detail-section-heading">
+            <span class="workspace-icon"><i class="bi bi-signpost-split" aria-hidden="true"></i></span>
+            <div>
+                <h2>Application progress</h2>
+                <p>Follow the application, payment verification and membership activation stages.</p>
+            </div>
+        </div>
         <ol class="application-review-timeline">
-            <li class="<?= $app['checker_name'] ? 'is-complete' : 'is-waiting' ?>">
-                <span class="application-review-node"><i class="bi <?= $app['checker_name'] ? 'bi-check-lg' : 'bi-hourglass-split' ?>" aria-hidden="true"></i></span>
-                <div><div class="application-review-title"><strong>Staff check</strong><span><?= $app['checker_name'] ? 'Completed' : 'Awaiting review' ?></span></div>
-                    <p><?= $app['checker_name'] ? h($app['checker_name'] . ' · ' . date_label($app['checked_date'])) : 'A staff member will review your details and evidence.' ?></p>
-                    <?php if ($app['check_notes']): ?><p class="timeline-note"><?= h($app['check_notes']) ?></p><?php endif; ?>
+            <li class="is-complete">
+                <span class="application-review-node"><i class="bi bi-check-lg" aria-hidden="true"></i></span>
+                <div>
+                    <div class="application-review-title"><strong>Application submitted</strong><span>Completed</span></div>
+                    <p>Your application and eligibility details have been submitted.</p>
+                    <p class="timeline-note">Reference: <?= h(application_reference((int)$app['application_id'])) ?> · <?= h(date_label($app['submitted_date'])) ?></p>
                 </div>
             </li>
-            <li class="<?= $app['manager_name'] ? 'is-complete' : 'is-waiting' ?>">
-                <span class="application-review-node"><i class="bi <?= $app['manager_name'] ? 'bi-check-lg' : 'bi-hourglass-split' ?>" aria-hidden="true"></i></span>
-                <div><div class="application-review-title"><strong>Manager decision</strong><span><?= $app['manager_name'] ? 'Completed' : 'Awaiting decision' ?></span></div>
-                    <p><?= $app['manager_name'] ? h($app['manager_name'] . ' · ' . date_label($app['approved_date'])) : 'The manager will make a decision after the staff check.' ?></p>
-                    <?php if ($app['remarks']): ?><p class="timeline-note"><?= h($app['remarks']) ?></p><?php endif; ?>
+            <li class="<?= $applicationRejected || $staffCleared ? 'is-complete' : 'is-waiting' ?>">
+                <span class="application-review-node"><i class="bi <?= $applicationRejected || $staffCleared ? 'bi-check-lg' : 'bi-hourglass-split' ?>" aria-hidden="true"></i></span>
+                <div>
+                    <div class="application-review-title"><strong>Staff application review</strong><span><?= $applicationRejected ? 'Rejected' : ($staffCleared ? 'Approved for payment' : 'Awaiting review') ?></span></div>
+                    <p><?= !empty($app['checker_name']) ? h($app['checker_name'] . ' · ' . date_label($app['checked_date'])) : 'Membership Ops will review your application and supporting documents.' ?></p>
+                    <?php
+                    // Older rejected applications may have the same reason in both columns.
+                    // Prefer remarks, fall back to check_notes, and display it only once.
+                    $reviewNote = $applicationRejected
+                        ? (!empty($app['remarks']) ? $app['remarks'] : ($app['check_notes'] ?? ''))
+                        : ($app['check_notes'] ?? '');
+                    ?>
+                    <?php if ($reviewNote !== ''): ?>
+                        <p class="timeline-note">
+                            <?= $applicationRejected ? '<strong>Reason for rejection:</strong> ' : '' ?><?= h($reviewNote) ?>
+                        </p>
+                    <?php endif; ?>
+                </div>
+            </li>
+            <li class="<?= $paymentSubmitted ? 'is-complete' : 'is-waiting' ?>">
+                <span class="application-review-node"><i class="bi <?= $paymentSubmitted ? 'bi-check-lg' : 'bi-hourglass-split' ?>" aria-hidden="true"></i></span>
+                <div>
+                    <div class="application-review-title"><strong>Payment submission</strong><span><?= $paymentSubmitted ? 'Submitted · ' . h($paymentStatus) : ($staffCleared ? 'Awaiting payment' : 'Not available yet') ?></span></div>
+                    <p><?= $paymentSubmitted ? 'Payment submitted on ' . h(date_label($app['payment_submitted_at'])) . '.' : ($staffCleared ? 'Your application has been cleared. Please submit the required fee and payment evidence.' : 'This stage becomes available after staff approves your application.') ?></p>
+                    <?php if ($paymentStatus === 'On Hold' || $paymentStatus === 'Decline'): ?><p class="timeline-note">Payment review: <?= h($paymentStatus) ?><?= !empty($app['payment_notes']) ? ' · ' . h($app['payment_notes']) : '' ?></p><?php endif; ?>
+                </div>
+            </li>
+            <li class="<?= $paymentVerified ? 'is-complete' : 'is-waiting' ?>">
+                <span class="application-review-node"><i class="bi <?= $paymentVerified ? 'bi-check-lg' : 'bi-hourglass-split' ?>" aria-hidden="true"></i></span>
+                <div>
+                    <div class="application-review-title"><strong>Staff payment verification</strong><span><?= $paymentVerified ? 'Verified' : ($paymentSubmitted ? 'Awaiting verification' : 'Not started') ?></span></div>
+                    <p><?= $paymentVerified && !empty($app['payment_verifier']) ? h($app['payment_verifier'] . ' · ' . date_label($app['payment_verified_at'])) : 'Membership Ops will verify the payment amount, reference and supporting evidence.' ?></p>
+                </div>
+            </li>
+            <li class="<?= $subscriptionActive ? 'is-complete' : 'is-waiting' ?>">
+                <span class="application-review-node"><i class="bi <?= $subscriptionActive ? 'bi-check-lg' : 'bi-hourglass-split' ?>" aria-hidden="true"></i></span>
+                <div>
+                    <div class="application-review-title"><strong>Membership activation</strong><span><?= $subscriptionActive ? 'Active' : ($paymentVerified ? 'Being completed' : 'Not activated') ?></span></div>
+                    <p><?= $subscriptionActive ? 'Your membership is active. Your membership number, receipt and certificate are now available.' : 'Your membership will be activated automatically after staff successfully verifies your payment.' ?></p>
                 </div>
             </li>
         </ol>

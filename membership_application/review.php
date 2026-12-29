@@ -5,6 +5,7 @@ require_once __DIR__ . '/../includes/account.php';
 require_once __DIR__ . '/../includes/membership.php';
 require_once __DIR__ . '/../includes/workspace.php';
 require_once __DIR__ . '/../includes/application_details.php';
+require_once __DIR__ . '/../includes/email_service.php';
 
 $account = require_account($conn, '../', [MANAGER, STAFF]);
 $role = (int)$account['role_id'];
@@ -20,7 +21,21 @@ if (isset($_GET['id'])) {
     if ($_SERVER['REQUEST_METHOD'] === 'POST') {
         try {
             check_form_token();
-            decide_application($conn, $account, $id, field($_POST, 'decision'), field($_POST, 'notes'));
+            $decision = field($_POST, 'decision');
+            decide_application($conn, $account, $id, $decision, field($_POST, 'notes'));
+            try {
+                $emailStatus = send_notification_now(
+                    $conn,
+                    (int)$app['user_id'],
+                    'application:' . $id . ':' . $decision,
+                    $mailFrom
+                );
+                if ($emailStatus === 'Failed') {
+                    error_log('Application decision email failed for application ID ' . $id);
+                }
+            } catch (Throwable $mailError) {
+                error_log('Application decision email: ' . $mailError->getMessage());
+            }
             flash_redirect('review.php?id=' . $id, 'Application decision saved.');
         } catch (Throwable $failure) {
             $error = request_error($failure);
@@ -31,25 +46,19 @@ if (isset($_GET['id'])) {
     workspace_start('Review application', $account, 'membership_application/review.php');
     show_error($error);
     show_application($app, application_files($conn, $id));
-    $canCheck = $role === STAFF && $app['m_status'] === 'Pending';
-    $canDecide = $role === MANAGER && $app['m_status'] === 'Checked';
+    $canReview = in_array($role, [STAFF, MANAGER], true)
+        && $app['m_status'] === 'Pending';
     ?>
-    <?php if ($canCheck || $canDecide): ?>
+    <?php if ($canReview): ?>
         <section class="workspace-panel">
-            <h2><?= $canCheck ? 'Staff check' : 'Final manager decision' ?></h2>
-            <?php if ($canCheck): ?>
-                <p class="text-secondary">Check the details and evidence. Use your review notes to flag discrepancies for the manager.</p>
-            <?php endif; ?>
+            <h2>Staff application review</h2>
+            <p class="text-secondary">Review the applicant's details and supporting evidence. Approving clears the application for payment; membership is activated only after staff verifies the payment.</p>
             <form method="post">
                 <?php csrf_input(); ?>
-                <label for="notes" class="form-label">Review notes<?= $canDecide ? ' (a reason is required to reject)' : '' ?></label>
+                <label for="notes" class="form-label">Review notes <span class="text-secondary">(a reason is required to reject)</span></label>
                 <textarea id="notes" name="notes" class="form-control mb-3" maxlength="255" rows="3"><?= h(field($_POST, 'notes')) ?></textarea>
-                <?php if ($canCheck): ?>
-                    <button class="btn btn-success" type="submit" name="decision" value="check">Complete staff check</button>
-                <?php else: ?>
-                    <button class="btn btn-success" type="submit" name="decision" value="approve">Approve application</button>
-                    <button class="btn btn-outline-danger" type="submit" name="decision" value="reject">Reject application</button>
-                <?php endif; ?>
+                <button class="btn btn-success" type="submit" name="decision" value="approve">Approve and request payment</button>
+                <button class="btn btn-outline-danger" type="submit" name="decision" value="reject">Reject application</button>
             </form>
         </section>
     <?php endif; ?>
@@ -59,7 +68,7 @@ if (isset($_GET['id'])) {
     exit;
 }
 
-$stage = field($_GET, 'stage') ?: ($role === STAFF ? 'Pending' : 'Checked');
+$stage = field($_GET, 'stage') ?: ($role === STAFF ? 'Pending' : 'All');
 $stages = ['Pending', 'Checked', 'Approved', 'Rejected', 'Withdrawn', 'All'];
 if (!in_array($stage, $stages, true)) {
     $stage = 'All';
@@ -75,9 +84,10 @@ $apps = $conn->execute_query(
      JOIN membership_category c ON c.category_id = a.m_category_id
      WHERE (? = 'All' OR a.m_status = ?)
        AND (CONCAT(u.f_name, ' ', u.l_name) LIKE ? OR CAST(u.user_no AS CHAR) LIKE ?
-            OR CAST(a.application_id AS CHAR) LIKE ?)
+            OR CAST(a.application_id AS CHAR) LIKE ?
+            OR CONCAT('APP-', LPAD(a.application_id, 6, '0')) LIKE ?)
      ORDER BY a.submitted_date DESC, a.application_id DESC LIMIT 51 OFFSET ?",
-    [$stage, $stage, $like, $like, $like, ($page - 1) * 50]
+    [$stage, $stage, $like, $like, $like, $like, ($page - 1) * 50]
 )->fetch_all(MYSQLI_ASSOC);
 $more = count($apps) > 50;
 
@@ -106,7 +116,7 @@ workspace_start('Membership applications', $account, 'membership_application/rev
                 <tbody>
                     <?php foreach (array_slice($apps, 0, 50) as $app): ?>
                         <tr>
-                            <td><a href="?id=<?= h($app['application_id']) ?>">#<?= h($app['application_id']) ?></a></td>
+                            <td><a href="?id=<?= h($app['application_id']) ?>">APP-<?= h(str_pad((string)$app['application_id'], 6, '0', STR_PAD_LEFT)) ?></a></td>
                             <td><?= h($app['applicant']) ?> <span class="small text-secondary"><?= h($app['user_no']) ?></span></td>
                             <td><?= h($app['request_type']) ?></td><td><?= h($app['tier']) ?></td>
                             <td><?= h($app['qualification'] ?: (QUALIFICATIONS[(int)$app['qualification_level']] ?? 'Not provided')) ?></td>

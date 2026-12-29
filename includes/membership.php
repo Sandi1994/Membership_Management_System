@@ -40,23 +40,11 @@ function lock_user(mysqli $conn, int $userId): array
     return $user;
 }
 
-function audit(mysqli $conn, int $ownerId, int $actorId, string $action, string $entity, int $id,
-    ?string $before, ?string $after): void
+
+/** Return a readable application reference without adding a database column. */
+function application_reference(int $applicationId): string
 {
-    $conn->execute_query(
-        'INSERT INTO audit_log
-            (user_id, action, entity_name, entity_id, old_value, new_value, logged_at, logged_by,
-             subject_user_no_snapshot, subject_name_snapshot, actor_user_no_snapshot, actor_name_snapshot)
-         SELECT subject.user_id, ?, ?, ?, ?, ?, NOW(), actor.user_id,
-                subject.user_no, CONCAT(subject.f_name, \' \', subject.l_name),
-                actor.user_no, CONCAT(actor.f_name, \' \', actor.l_name)
-         FROM users subject JOIN users actor ON actor.user_id = ?
-         WHERE subject.user_id = ?',
-        [$action, $entity, $id, $before, $after, $actorId, $ownerId]
-    );
-    if ($conn->affected_rows !== 1) {
-        throw new RuntimeException('Could not save the audit entry because the account or acting manager is unavailable.');
-    }
+    return 'APP-' . str_pad((string)$applicationId, 6, '0', STR_PAD_LEFT);
 }
 
 function notify_member(mysqli $conn, array $user, string $notificationUniqueKey, string $subject, string $body,
@@ -346,8 +334,10 @@ function submit_application(mysqli $conn, int $userId, array $data, ?int $applic
         $eligibilityResult = ($tier['required_track'] === 'Any' || $tier['required_track'] === $track)
             && $qualification >= (int)$tier['min_qualification']
             && $years >= (int)$tier['min_years'] ? 1 : 0;
-        $sameTier = $existing && (int)$existing['m_category_id'] === $tierId;
-        $keepEvidence = $sameTier && $conn->execute_query(
+        // Existing supporting evidence belongs to the application, not to a particular
+        // tier. Keep it when the applicant edits details or changes tiers. A new upload
+        // is required only when the selected tier requires evidence and none exists.
+        $keepEvidence = $applicationId !== null && $conn->execute_query(
             'SELECT doc_id FROM application_documents WHERE application_id = ? AND is_deleted = 0 AND file_content IS NOT NULL LIMIT 1',
             [$applicationId]
         )->fetch_assoc();
@@ -378,7 +368,10 @@ function submit_application(mysqli $conn, int $userId, array $data, ?int $applic
                 [$tierId, $eligibilityResult, ...$values, $applicationId]
             );
             $id = $applicationId;
-            if ($proof || !$sameTier) {
+            // Only archive the previous attachment when the applicant uploads
+            // a replacement. Changing the tier or editing other fields must not
+            // remove the existing supporting evidence.
+            if ($proof) {
                 $conn->execute_query('UPDATE application_documents SET is_deleted = 1 WHERE application_id = ? AND is_deleted = 0', [$id]);
             }
             audit($conn, $userId, $userId, 'Application edited', 'membership_application', $id, 'Pending', 'Pending');
@@ -402,9 +395,17 @@ function submit_application(mysqli $conn, int $userId, array $data, ?int $applic
             );
         }
         if ($applicationId === null) {
-            notify_member($conn, $user, 'application:' . $id . ':submitted', 'Membership application received',
-                "Application #$id for {$tier['name']} was received and is awaiting staff review.",
-                event: 'Member Application Submitted');
+            $reference = application_reference($id);
+
+            notify_member(
+                $conn,
+                $user,
+                'application:' . $id . ':submitted',
+                'Membership application received',
+                "Your application reference number is {$reference}.\n\n"
+                . "Your application for {$tier['name']} was received and is awaiting staff review.",
+                event: 'Member Application Submitted'
+            );
         }
         return $id;
     });
@@ -415,25 +416,33 @@ function application_record(mysqli $conn, int $id): ?array
     return $conn->execute_query(
         'SELECT a.*, u.f_name, u.l_name, u.user_no, u.email, c.name AS tier,
                 CONCAT(checker.f_name, " ", checker.l_name) AS checker_name,
-                CONCAT(manager.f_name, " ", manager.l_name) AS manager_name,
-                s.s_status AS payment_stage, s.subscription_id
+                CONCAT(activator.f_name, " ", activator.l_name) AS activator_name,
+                s.s_status AS payment_stage, s.subscription_id,
+                p.payment_id, p.status AS payment_status, p.payemnt_date AS payment_submitted_at,
+                p.verified_at AS payment_verified_at, p.verification_notes AS payment_notes,
+                CONCAT(verifier.f_name, " ", verifier.l_name) AS payment_verifier
          FROM membership_application a JOIN users u ON u.user_id = a.user_id
          JOIN membership_category c ON c.category_id = a.m_category_id
          LEFT JOIN users checker ON checker.user_id = a.checked_by
-         LEFT JOIN users manager ON manager.user_id = a.approved_by
+         LEFT JOIN users activator ON activator.user_id = a.approved_by
          LEFT JOIN membership_subscription s ON s.application_id = a.application_id
+         LEFT JOIN payments p ON p.payment_id = (
+             SELECT MAX(p2.payment_id) FROM payments p2 WHERE p2.subscription_id = s.subscription_id
+         )
+         LEFT JOIN users verifier ON verifier.user_id = p.verified_by
          WHERE a.application_id = ?',
         [$id]
     )->fetch_assoc();
 }
 
+/** Membership Ops normally reviews applications; Membership Manager also has full access. Payment verification activates membership. */
 function decide_application(mysqli $conn, array $account, int $id, string $action, string $notes): void
 {
-    $allowed = ['check' => STAFF, 'approve' => MANAGER, 'reject' => MANAGER];
-    if (($allowed[$action] ?? 0) !== (int)$account['role_id']) {
-        throw new DomainException('Your role cannot make this decision.');
+    if (!in_array((int)$account['role_id'], [STAFF, MANAGER], true) ||
+        !in_array($action, ['approve', 'reject'], true)) {
+        throw new DomainException('You are not authorised to make this application decision.');
     }
-    if (mb_strlen($notes) > 255 || ($action === 'reject' && $notes === '')) {
+    if (mb_strlen($notes) > 255 || ($action === 'reject' && trim($notes) === '')) {
         throw new DomainException('Enter a reason for rejection of up to 255 characters.');
     }
     $app = application_record($conn, $id);
@@ -444,36 +453,56 @@ function decide_application(mysqli $conn, array $account, int $id, string $actio
     transaction($conn, function () use ($conn, $account, $id, $action, $notes, $app): void {
         $user = lock_user($conn, (int)$app['user_id']);
         $app = application_record($conn, $id);
-        $expected = $action === 'check' ? 'Pending' : 'Checked';
-        if (!$app || $app['m_status'] !== $expected) {
-            throw new DomainException('The application has already moved to another stage.');
+        if (!$app || $app['m_status'] !== 'Pending') {
+            throw new DomainException('Only applications awaiting staff review can be decided.');
         }
         $actorId = (int)$account['user_id'];
-        if ($action === 'check') {
-            $status = 'Checked';
-            $conn->execute_query(
-                "UPDATE membership_application SET m_status = 'Checked', checked_by = ?, checked_date = NOW(),
-                    check_notes = ? WHERE application_id = ?",
-                [$actorId, $notes, $id]
-            );
-        } else {
-            $status = $action === 'approve' ? 'Approved' : 'Rejected';
-            if ($action === 'approve') {
-                prepare_approved_subscription($conn, $app, $user);
-            }
-            $conn->execute_query(
-                'UPDATE membership_application SET m_status = ?, approved_by = ?, approved_date = NOW(),
-                    remarks = ? WHERE application_id = ?',
-                [$status, $actorId, $notes, $id]
-            );
-            $body = $action === 'approve'
-                ? "Application #$id was approved. Sign in to see the payment instructions."
-                : "Application #$id was rejected. Reason: $notes";
-            notify_member($conn, $user, 'application:' . $id . ':' . $action, 'Membership application ' . strtolower($status), $body,
-                event: $action === 'approve' ? 'Member Application Approved' : 'Member Application Rejected');
+        $status = $action === 'approve' ? 'Checked' : 'Rejected';
+
+        if ($action === 'approve') {
+            prepare_approved_subscription($conn, $app, $user);
         }
-        audit($conn, (int)$user['user_id'], $actorId, 'Application ' . strtolower($status),
-            'membership_application', $id, $expected, $status);
+        $conn->execute_query(
+            "UPDATE membership_application
+             SET m_status = ?, checked_by = ?, checked_date = NOW(), check_notes = ?,
+                 remarks = ? WHERE application_id = ?",
+            [
+                $status,
+                $actorId,
+                $action === 'reject' ? '' : $notes,
+                $action === 'reject' ? $notes : '',
+                $id
+            ]
+        );
+
+        $reference = application_reference((int)$app['application_id']);
+        $body = "Application reference: {$reference}\n"
+            . "Membership tier: {$app['tier']}";
+
+        if ($action === 'reject') {
+            $body .= "\n\nYour membership application has been reviewed by our Membership Team. "
+                . "Unfortunately, we are unable to approve it at this time."
+                . "\n\nReason for rejection: {$notes}"
+                . "\n\nPlease review the reason above. If you believe there has been a misunderstanding "
+                . "or would like further clarification, please contact the Membership Team.";
+        }
+
+        notify_member(
+            $conn,
+            $user,
+            'application:' . $id . ':' . $action,
+            $action === 'approve'
+                ? 'Membership application approved for payment'
+                : 'Membership application rejected',
+            $body,
+            event: $action === 'approve'
+                ? 'Member Application Approved'
+                : 'Member Application Rejected'
+        );
+
+        audit($conn, (int)$user['user_id'], $actorId,
+            $action === 'approve' ? 'Application approved for payment' : 'Application rejected',
+            'membership_application', $id, 'Pending', $status);
     });
 }
 
@@ -503,8 +532,6 @@ function prepare_approved_subscription(mysqli $conn, array $app, array $user): v
     } else {
         $memberId = (int)$member['member_id'];
     }
-
-    $conn->execute_query('UPDATE users SET role_id = ? WHERE user_id = ?', [MEMBER, (int)$user['user_id']]);
 
     $conn->execute_query(
         "INSERT INTO membership_subscription

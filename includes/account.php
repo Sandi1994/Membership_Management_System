@@ -54,6 +54,26 @@ function sign_in(array $user): void
     ];
 }
 
+
+function audit(mysqli $conn, int $ownerId, int $actorId, string $action, string $entity, int $id,
+    ?string $before, ?string $after): void
+{
+    $conn->execute_query(
+        'INSERT INTO audit_log
+            (user_id, action, entity_name, entity_id, old_value, new_value, logged_at, logged_by,
+             subject_user_no_snapshot, subject_name_snapshot, actor_user_no_snapshot, actor_name_snapshot)
+         SELECT subject.user_id, ?, ?, ?, ?, ?, NOW(), actor.user_id,
+                subject.user_no, CONCAT(subject.f_name, \' \', subject.l_name),
+                actor.user_no, CONCAT(actor.f_name, \' \', actor.l_name)
+         FROM users subject JOIN users actor ON actor.user_id = ?
+         WHERE subject.user_id = ?',
+        [$action, $entity, $id, $before, $after, $actorId, $ownerId]
+    );
+    if ($conn->affected_rows !== 1) {
+        throw new RuntimeException('Could not save the audit entry because the account or acting user is unavailable.');
+    }
+}
+
 function create_account(mysqli $conn, string $first, string $last, string $email, string $password, int $role, ?int $createdBy = null): array
 {
     $hash = password_hash($password, PASSWORD_DEFAULT);
@@ -67,9 +87,10 @@ function create_account(mysqli $conn, string $first, string $last, string $email
         $userId = (int)$conn->insert_id;
         $userNo = 100000 + $userId;
         $conn->execute_query('UPDATE users SET user_no = ? WHERE user_id = ?', [$userNo, $userId]);
-        if ($createdBy !== null) {
-            audit($conn, $userId, $createdBy, 'Account created', 'users', $userId, null, (string)$role);
-        }
+        // Public registration and system setup are self-attributed; manager-created accounts
+        // retain the manager as the acting user.
+        $actorId = $createdBy ?? $userId;
+        audit($conn, $userId, $actorId, 'Account created', 'users', $userId, null, (string)$role);
         $conn->commit();
         return ['user_id' => $userId, 'user_no' => $userNo, 'email' => $email, 'role_id' => $role];
     } catch (Throwable $error) {

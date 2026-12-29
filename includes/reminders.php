@@ -1,6 +1,7 @@
 <?php
 
 require_once __DIR__ . '/reporting.php';
+require_once __DIR__ . '/mailer.php';
 
 function reminder_candidates(mysqli $conn): array
 {
@@ -28,11 +29,6 @@ function queue_reminders(mysqli $conn): int
     return $added;
 }
 
-function mail_sender_configured(string $from): bool
-{
-    return filter_var($from, FILTER_VALIDATE_EMAIL) !== false;
-}
-
 function dispatch_mail(mysqli $conn, string $from): array
 {
     if (!mail_sender_configured($from)) {
@@ -54,7 +50,7 @@ function dispatch_mail(mysqli $conn, string $from): array
         }
         $batch = $conn->query(
             "SELECT a.email_id, a.subscription_id, a.reminder_days, a.subject_line, a.message_body,
-                    u.is_active, u.is_deleted, u.email
+                    a.original_user_name, u.is_active, u.is_deleted, u.email
              FROM email_archive a JOIN users u ON u.user_id = a.user_id
              WHERE a.delivery_status IN ('Pending','Failed') AND a.message_body IS NOT NULL
              ORDER BY a.email_id LIMIT 250"
@@ -65,8 +61,14 @@ function dispatch_mail(mysqli $conn, string $from): array
             if ($skip) {
                 $state = 'Skipped';
             } else {
-                $sent = @mail($message['email'], mb_encode_mimeheader($message['subject_line'], 'UTF-8', 'B'), $message['message_body'],
-                    ['From' => $from, 'Content-Type' => 'text/plain; charset=UTF-8']);
+                $sent = send_portal_mail(
+                    $message['email'],
+                    $message['subject_line'],
+                    $message['message_body'],
+                    $from,
+                    null,
+                    (string)($message['original_user_name'] ?? '')
+                );
                 $state = $sent ? 'Sent' : 'Failed';
             }
             $counts[strtolower($state)]++;

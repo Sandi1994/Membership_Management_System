@@ -1,7 +1,7 @@
 <?php
 
 require_once __DIR__ . '/config/config.php';
-require_once __DIR__ . '/includes/reminders.php';
+require_once __DIR__ . '/includes/email_service.php';
 require_once __DIR__ . '/includes/workspace.php';
 
 $account = require_account($conn, '', [NON_MEMBER, MEMBER, MANAGER, STAFF]);
@@ -116,7 +116,7 @@ workspace_start('Dashboard', $account, 'dashboard.php', '', showHeading: false);
             <i class="bi bi-calendar3" aria-hidden="true"></i> <?= h(local_day()->format('D, j M Y')) ?>
         </time>
         <?php if ($office): ?>
-            <form method="post" action="email__templates/reminders.php">
+            <form method="post" action="email__templates/reminder_management.php">
                 <?php csrf_input(); ?>
                 <button class="btn btn-gold" name="batch_action" value="run" type="submit">
                     <i class="bi bi-play-fill" aria-hidden="true"></i> Run batch now
@@ -201,7 +201,7 @@ workspace_start('Dashboard', $account, 'dashboard.php', '', showHeading: false);
                 <p class="small text-secondary mt-3 mb-0">Email sending needs a configured sender. You can still queue due reminders.</p>
             <?php endif; ?>
             <div class="d-flex flex-wrap gap-2 mt-3">
-                <a class="btn btn-sm btn-outline-success" href="email__templates/reminders.php">View email activity</a>
+                <a class="btn btn-sm btn-outline-success" href="email__templates/reminder_management.php">View email activity</a>
             </div>
         </section>
     <?php else: ?>

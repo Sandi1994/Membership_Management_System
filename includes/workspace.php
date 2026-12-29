@@ -58,7 +58,7 @@ function workspace_header(?array $account, string $current, string $baseUrl, boo
         if ($office) {
             $operations = [
                 ['Reports', 'bar-chart-line', 'admin/reports.php'],
-                ['Renewal reminders', 'bell', 'email__templates/reminders.php'],
+                ['Renewal reminders', 'bell', 'email__templates/reminder_management.php'],
             ];
             if ($manager) {
                 $operations[] = ['Email templates', 'envelope', 'email__templates/template_list.php'];
