@@ -16,7 +16,8 @@ $pending = $terms['pending'];
 $currentStatus = membership_status($current, settings($conn));
 $paymentOpen = $pending && payment_in_review($conn, (int)$pending['subscription_id']);
 $canChange = in_array($currentStatus, ['Active', 'Expiring', 'Grace'], true);
-$canRenew = $canChange && !$app && !$pending && !$future && $current['tier_active'];
+$canRenew = $current && $currentStatus === 'Expiring' && !$app && !$pending && !$future && !empty($current['tier_active']);
+$canUpgrade = $canRenew;
 $canApply = !$app && allowed_request($terms, $currentStatus);
 $history = $member ? $conn->execute_query(
     "SELECT p.payment_id, p.amount, p.reference_no, p.payemnt_date, p.status, p.verification_notes,
@@ -76,6 +77,9 @@ workspace_start('My membership', $account, 'memberships/membership_view.php');
 .membership-page .mp-muted { color:#718075; line-height:1.65; }
 .membership-page .mp-actions { display:flex; flex-wrap:wrap; gap:.65rem; margin-top:1.2rem; }
 .membership-page .mp-actions .btn { border-radius:.7rem; padding:.62rem 1rem; font-weight:700; }
+.membership-page .membership-self-service-actions { align-items:center; }
+.membership-page .membership-self-service-actions .btn { width:auto; flex:0 0 auto; white-space:nowrap; }
+@media (max-width: 575.98px) { .membership-page .membership-self-service-actions .btn { white-space:normal; } }
 .membership-page .mp-side { display:flex; flex-direction:column; justify-content:space-between; background:linear-gradient(150deg,#fffef8,#f3f7ed); }
 .membership-page .side-art { display:flex; align-items:center; justify-content:center; min-height:105px; margin:.5rem 0 1rem; border-radius:1rem;
     color:#087f78; background:radial-gradient(circle at 50% 45%,#fff7d7 0,#f5f2d9 35%,#e7f0e2 76%); font-size:2.5rem; }
@@ -159,7 +163,7 @@ workspace_start('My membership', $account, 'memberships/membership_view.php');
                     <h3 id="membership-status-heading" class="mb-1">Membership overview</h3>
                     <span class="status-caption">Your current membership status</span>
                 </div>
-                <?php state_badge($displayStatus); ?>
+                <?php state_badge($displayStatus, $displayStatus === 'Expiring' ? 'Membership Requires Renewal' : null); ?>
             </div>
 
             <?php if ($current): ?>
@@ -183,14 +187,16 @@ workspace_start('My membership', $account, 'memberships/membership_view.php');
                 </div>
             <?php endif; ?>
 
-            <div class="mp-actions">
-                <?php if ($canRenew): ?><a class="btn btn-success" href="../subscription/subscription_create.php"><i class="bi bi-arrow-repeat me-1"></i> Request renewal</a><?php endif; ?>
-                <?php if ($canApply): ?>
-                    <a href="../membership_application/application.php" class="btn btn-outline-success"><i class="bi bi-plus-circle me-1"></i><?= h(match ($currentStatus) {
-                        'Active', 'Expiring' => 'Request an upgrade',
-                        'Lapsed' => 'Request reactivation',
-                        default => 'Apply for membership',
-                    }) ?></a>
+            <div class="mp-actions membership-self-service-actions">
+                <?php if ($canRenew): ?>
+                    <a class="btn btn-success" href="../subscription/subscription_create.php?mode=renewal"><i class="bi bi-arrow-repeat me-1"></i> Renew Membership</a>
+                <?php endif; ?>
+                <?php if ($canUpgrade): ?>
+                    <a href="../subscription/subscription_create.php?mode=upgrade" class="btn btn-outline-success"><i class="bi bi-arrow-up-circle me-1"></i> Upgrade Membership</a>
+                <?php elseif ($canApply && !$current): ?>
+                    <a href="../membership_application/application.php" class="btn btn-outline-success"><i class="bi bi-plus-circle me-1"></i> Apply for membership</a>
+                <?php elseif ($canApply && $currentStatus === 'Lapsed'): ?>
+                    <a href="../membership_application/application.php" class="btn btn-outline-success"><i class="bi bi-arrow-counterclockwise me-1"></i> Request reactivation</a>
                 <?php endif; ?>
                 <?php if ($member && $member['membership_no']): ?><a class="btn btn-outline-secondary" href="membership_edit.php"><i class="bi bi-pencil-square me-1"></i> Edit details</a><?php endif; ?>
             </div>

@@ -18,14 +18,14 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
     try {
         check_form_token();
         update_payment_record($conn, (int)$account['user_id'], $id, $_POST);
-        flash_redirect('payment_view.php?id=' . $id, 'Payment details saved for staff verification.');
+        flash_redirect('payment_view.php?id=' . $id, 'Payment details saved. Cash payments await staff receipt confirmation; other methods await payment verification.');
     } catch (Throwable $failure) {
         $error = request_error($failure);
     }
 }
-$methods = $conn->query('SELECT * FROM payment_method ORDER BY pm_id')->fetch_all(MYSQLI_ASSOC);
+$methods = $conn->query('SELECT * FROM payment_method WHERE is_deleted = 0 ORDER BY pm_id')->fetch_all(MYSQLI_ASSOC);
 $selectedMethod = (int)($_POST['method_id'] ?? $payment['pm_id']);
-$reference = field($_POST, 'reference') ?: $payment['reference_no'];
+$reference = array_key_exists('reference', $_POST) ? field($_POST, 'reference') : (string)$payment['reference_no'];
 $hasProof = (bool)$payment['has_proof'];
 $referenceForFilename = trim(preg_replace('/[^A-Za-z0-9_-]+/', '_', $reference), '_');
 $suggestedFilename = (string)$payment['user_no'] . '_' . ($referenceForFilename !== '' ? $referenceForFilename : 'PaymentReference');
@@ -53,7 +53,7 @@ show_error($error);
 <div class="pay-hero">
     <div class="pay-kicker">MemberConnect · Payment maintenance</div>
     <h2>Update payment details</h2>
-    <p>Review your saved information, make any necessary corrections and resubmit it for staff verification.</p>
+    <p>Review your saved information and make any necessary corrections. Cash payments await receipt confirmation; other payment methods require verification.</p>
 </div>
 <?php if (!$editable): ?>
     <section class="pay-shell text-center py-5">
@@ -93,9 +93,9 @@ show_error($error);
                     <div class="form-control bg-light d-flex align-items-center fw-bold text-success" style="min-height:48px"><?= h(payment_reference_number((int)$payment['payment_id'])) ?></div>
                 </div>
                 <div class="col-12 pay-field">
-                    <label for="reference" class="form-label pay-form-label">Transaction reference number <span class="text-danger">*</span></label>
-                    <input class="form-control" name="reference" id="reference" maxlength="50" required value="<?= h($reference) ?>" autocomplete="off">
-                    <div class="form-text">This is the reference supplied by your bank, payment slip or receipt. It is separate from the system payment reference above.</div>
+                    <label for="reference" class="form-label pay-form-label">Transaction reference number <span class="text-secondary fw-normal">(required for non-cash payments)</span></label>
+                    <input class="form-control" name="reference" id="reference" maxlength="50" value="<?= h($reference) ?>" autocomplete="off">
+                    <div class="form-text">Cash payments do not need a transaction reference. Other methods require the reference supplied by your bank, payment slip or receipt.</div>
                 </div>
                 <div class="col-12 pay-field">
                     <label for="payment_proof" class="form-label pay-form-label"><?= $hasProof ? 'Replace payment evidence (optional)' : 'Payment evidence (if required)' ?></label>
@@ -105,7 +105,7 @@ show_error($error);
                         <div class="pay-help mb-2">No payment evidence is currently attached.</div>
                     <?php endif; ?>
                     <input type="file" class="form-control" name="payment_proof" id="payment_proof" accept=".pdf,.jpg,.jpeg,.png" aria-describedby="payment-help" <?= $hasProof ? 'data-existing-proof="1"' : '' ?>>
-                    <div class="pay-help mt-2" id="payment-help">Upload one PDF, JPG or PNG file (maximum 2 MB). Evidence is required for Card, Payment slip and Voucher payments. Cash payments do not require an upload; staff must confirm receipt of the cash.<div class="mt-2"><strong>File naming format:</strong> <code><?= h($suggestedFilename) ?>.pdf</code> (use the correct .jpg or .png extension). Use your user number, an underscore and your transaction reference. Example: <code>100026_ABC123.pdf</code>.</div></div>
+                    <div class="pay-help mt-2" id="payment-help">Upload one PDF, JPG or PNG file (maximum 2 MB). Evidence is required for Card, Payment slip and Voucher payments. Cash payments do not require an upload; staff will confirm receipt of cash at the institute.<div class="mt-2"><strong>File naming format:</strong> <code><?= h($suggestedFilename) ?>.pdf</code> (use the correct .jpg or .png extension). Use your user number, an underscore and your transaction reference. Example: <code>100026_ABC123.pdf</code>.</div></div>
                 </div>
                 <div class="col-12 d-flex flex-wrap gap-2 pt-2">
                     <button class="btn btn-success pay-btn" type="submit">Save payment changes <span aria-hidden="true">→</span></button>
@@ -122,9 +122,30 @@ document.addEventListener('DOMContentLoaded', function () {
     const method = document.getElementById('method_id');
     const evidence = document.getElementById('payment_proof');
     if (!form || !method || !evidence) return;
+    const reference = document.getElementById('reference');
+    const updateReferenceRequirement = function () {
+        const option = method.options[method.selectedIndex];
+        const isCash = option && option.textContent.trim().toLowerCase().startsWith('cash');
+        if (reference) {
+            if (!isCash && method.value !== method.dataset.originalMethod && reference.value.trim().toUpperCase() === 'CASH') {
+                reference.value = '';
+            }
+            reference.required = !isCash;
+            reference.placeholder = isCash ? 'Not required for cash payments' : 'Enter your bank / receipt reference';
+        }
+    };
+    method.addEventListener('change', updateReferenceRequirement);
+    updateReferenceRequirement();
     form.addEventListener('submit', function (event) {
         const option = method.options[method.selectedIndex];
         const required = option && option.dataset.requiresProof === '1';
+        const isCash = option && option.textContent.trim().toLowerCase().startsWith('cash');
+        if (!isCash && reference && !reference.value.trim()) {
+            event.preventDefault();
+            alert('Please enter the transaction reference for this payment method.');
+            reference.focus();
+            return;
+        }
         const existingProofUsable = evidence.dataset.existingProof === '1' && method.value === method.dataset.originalMethod;
         if (required && !evidence.files.length && !existingProofUsable) {
             event.preventDefault();

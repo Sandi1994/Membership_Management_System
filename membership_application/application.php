@@ -143,9 +143,6 @@ if (isset($_GET['id']) && !$editingApplication) {
 $member = member_record($conn, $userId);
 $terms = membership_terms($conn, $member);
 $status = membership_status($terms['current'], settings($conn));
-$open = open_application($conn, $userId);
-$type = allowed_request($terms, $status);
-$tiers = $type && (!$open || $editApp) ? eligible_tiers($conn, $type, $terms['current']) : [];
 $applications = $conn->execute_query(
     "SELECT a.application_id, a.request_type, a.m_status, a.submitted_date, a.qualification,
             a.qualification_level, a.professional_track, a.industry_experience, a.eligibility_result,
@@ -159,6 +156,22 @@ $applications = $conn->execute_query(
      WHERE a.user_id = ? ORDER BY a.application_id DESC",
     [$userId]
 )->fetch_all(MYSQLI_ASSOC);
+
+// Only genuinely unfinished applications belong in the in-progress banner.
+// A Checked application with a successfully verified payment is completed.
+$open = null;
+foreach ($applications as $applicationRow) {
+    $applicationStatus = (string)($applicationRow['m_status'] ?? '');
+    $paymentStatus = (string)($applicationRow['payment_status'] ?? '');
+    if ($applicationStatus === 'Pending' ||
+        ($applicationStatus === 'Checked' && $paymentStatus !== 'Success')) {
+        $open = $applicationRow;
+        break;
+    }
+}
+
+$type = allowed_request($terms, $status);
+$tiers = $type && (!$open || $editApp) ? eligible_tiers($conn, $type, $terms['current']) : [];
 
 $lastApplication = $conn->execute_query(
     'SELECT qualification, qualification_level, professional_track, industry_experience
@@ -198,7 +211,7 @@ workspace_start($editingApplication ? 'Edit application ' . application_referenc
     'membership_application/application.php', description: 'Check request status or apply for a membership tier.');
 show_error($error);
 ?>
-<?php if (($open || $terms['pending']) && !$editApp): ?>
+<?php if ($open && !$editApp): ?>
     <div class="application-progress-notice" role="status">
         <span class="application-progress-notice-icon"><i class="bi bi-hourglass-split" aria-hidden="true"></i></span>
         <div class="application-progress-notice-copy">
@@ -624,10 +637,17 @@ show_error($error);
                         <small>Eligibility</small>
                         <?php if ($row['eligibility_result'] === null): ?><span class="badge text-bg-secondary">Not checked</span><?php elseif ((int)$row['eligibility_result'] === 1): ?><span class="badge text-bg-success">Passed</span><?php else: ?><span class="badge text-bg-danger">Failed</span><?php endif; ?>
                         <small class="mt-1">Application progress</small>
-                        <?php if ($row['m_status'] === 'Checked'): ?><span class="badge text-bg-info">Awaiting payment</span>
-                        <?php elseif ($row['m_status'] === 'Approved'): ?><span class="badge text-bg-success">Membership active</span>
-                        <?php else: ?><?php state_badge($row['m_status']); ?><?php endif; ?>
-                        <?php if ($row['payment_status'] && $row['payment_status'] !== 'Success'): ?><small class="mt-1">Payment: <?= h($row['payment_status']) ?></small><?php endif; ?>
+                        <?php if ($row['payment_status'] === 'Success' || $row['m_status'] === 'Approved'): ?>
+                            <span class="badge text-bg-success">Membership active</span>
+                        <?php elseif ($row['m_status'] === 'Checked' && $row['payment_status'] === 'On Hold'): ?>
+                            <span class="badge text-bg-warning">Payment on hold</span>
+                        <?php elseif ($row['m_status'] === 'Checked' && $row['payment_status'] === 'Declined'): ?>
+                            <span class="badge text-bg-danger">Payment declined</span>
+                        <?php elseif ($row['m_status'] === 'Checked'): ?>
+                            <span class="badge text-bg-info">Awaiting payment</span>
+                        <?php else: ?>
+                            <?php state_badge($row['m_status']); ?>
+                        <?php endif; ?>
                     </span>
                     <span class="application-history-arrow"><i class="bi bi-arrow-up-right" aria-hidden="true"></i></span>
                 </a></li>

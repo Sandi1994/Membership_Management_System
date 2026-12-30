@@ -29,7 +29,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
         $error = request_error($failure);
     }
 }
-workspace_start('Edit subscription request', $account, 'subscription/subscription_list.php');
+workspace_start('Edit membership request', $account, 'subscription/subscription_view.php');
 show_error($error);
 ?>
 <section class="workspace-panel">

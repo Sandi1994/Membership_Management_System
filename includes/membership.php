@@ -57,6 +57,8 @@ function notify_member(mysqli $conn, array $user, string $notificationUniqueKey,
         $tokens = [
             '{first_name}' => $user['f_name'] ?? '',
             '{last_name}' => $user['l_name'] ?? '',
+            '{membership_tier}' => $user['tier'] ?? '',
+            '{end_date}' => !empty($user['end_date']) ? date_label($user['end_date']) : '',
             '{details}' => $body,
         ];
         $subject = $template['et_title'];
@@ -229,11 +231,24 @@ function open_application(mysqli $conn, int $userId): ?array
 {
     return $conn->execute_query(
         "SELECT a.*, c.name AS tier
-         FROM membership_application a JOIN membership_category c ON c.category_id = a.m_category_id
+         FROM membership_application a
+         JOIN membership_category c ON c.category_id = a.m_category_id
          LEFT JOIN membership_subscription s ON s.application_id = a.application_id
-         WHERE a.user_id = ? AND (a.m_status IN ('Pending','Checked')
-                 OR (a.m_status = 'Approved' AND (s.subscription_id IS NULL OR s.s_status = 'Pending')))
-         ORDER BY a.application_id DESC LIMIT 1",
+         LEFT JOIN payments p ON p.payment_id = (
+             SELECT MAX(p2.payment_id)
+             FROM payments p2
+             WHERE p2.subscription_id = s.subscription_id
+         )
+         WHERE a.user_id = ?
+           AND (
+               a.m_status = 'Pending'
+               OR (a.m_status = 'Checked' AND COALESCE(p.status, '') <> 'Success'
+                   AND COALESCE(s.s_status, '') <> 'Active')
+               OR (a.m_status = 'Approved'
+                   AND (s.subscription_id IS NULL OR s.s_status = 'Pending'))
+           )
+         ORDER BY a.application_id DESC
+         LIMIT 1",
         [$userId]
     )->fetch_assoc();
 }

@@ -9,6 +9,15 @@ require_once __DIR__ . '/../config/config.php';
 require_once __DIR__ . '/../includes/email_service.php';
 
 try {
+    $grace = queue_grace_notifications($conn);
+    echo "Grace-period notifications queued: $grace", PHP_EOL;
+
+    $lapsed = process_lapsed_memberships($conn);
+    echo "Memberships moved to Lapsed after grace period: $lapsed", PHP_EOL;
+
+    $lapsedEmails = queue_lapsed_notifications($conn);
+    echo "Lapsed notifications queued: $lapsedEmails", PHP_EOL;
+
     $due = queue_reminders($conn);
     echo "New renewal reminders queued: $due", PHP_EOL;
     if ($mailFrom === '') {

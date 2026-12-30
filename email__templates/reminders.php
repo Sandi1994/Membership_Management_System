@@ -14,8 +14,9 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
         if (!in_array($action, ['run', 'queue'], true)) {
             throw new DomainException('Choose a reminder batch action.');
         }
+        $lapsed = process_lapsed_memberships($conn);
         $added = queue_reminders($conn);
-        $message = "New reminders queued today: $added.";
+        $message = "Memberships moved to Lapsed: $lapsed. New reminders queued today: $added.";
         $tone = 'success';
         $event = 'Renewal reminders queued';
         if ($action === 'run') {

@@ -202,14 +202,14 @@ if (isset($_GET['id'])) {
     <?php if ((int)$account['role_id'] === STAFF && $payment['s_status'] === 'Pending'
         && in_array($payment['status'], ['Pending', 'On Hold'], true)): ?>
         <section class="workspace-panel">
-            <h2>Verify payment</h2>
-            <p class="text-secondary">Confirm the amount and reference against the institute’s payment record before verifying.</p>
+            <h2><?= strtolower(trim((string)$payment['method'])) === 'cash' ? 'Confirm cash receipt' : 'Verify payment' ?></h2>
+            <p class="text-secondary"><?= strtolower(trim((string)$payment['method'])) === 'cash' ? 'Confirm that the cash has physically been received by the institute. Do not mark this payment successful before receiving the cash.' : 'Confirm the amount and transaction reference against the institute’s payment record and supporting evidence.' ?></p>
             <form method="post">
                 <?php csrf_input(); ?>
                 <label for="notes" class="form-label">Review notes (required for hold or decline)</label>
                 <textarea id="notes" name="notes" class="form-control mb-3" maxlength="255" rows="3"><?= h(field($_POST, 'notes')) ?></textarea>
                 <div class="d-flex flex-wrap gap-2">
-                    <button class="btn btn-success" type="submit" name="decision" value="Success">Verify and issue documents</button>
+                    <button class="btn btn-success" type="submit" name="decision" value="Success"><?= strtolower(trim((string)$payment['method'])) === 'cash' ? 'Confirm cash received and complete' : 'Verify payment and issue documents' ?></button>
                     <?php if ($payment['status'] === 'Pending'): ?>
                         <button class="btn btn-outline-secondary" type="submit" name="decision" value="On Hold">Place on hold</button>
                     <?php endif; ?>

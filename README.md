@@ -60,3 +60,31 @@ For a database created from the exact original schema-only SQL, `db/upgrade_from
 ## Checked locally
 
 The auth pages pass PHP syntax checks with PHP 8.2.12. Oracle MySQL 8.0+ integration must be verified using the target MySQL Server instance before the project is considered fully tested. Live email delivery requires your mail relay.
+
+
+## Membership renewal and upgrade workflow
+
+Members manage renewals and upgrades from `subscription/subscription_view.php`.
+The page contains the membership history and individual request/payment details.
+`subscription/subscription_list.php` remains as a compatibility redirect to the
+main membership page.
+
+- Choose the current tier to request a renewal, or a higher-ranked tier to
+  request an upgrade. Downgrades are not offered.
+- A renewal uses the tier's configured renewal fee and starts the new annual
+  period on the day after the existing membership ends.
+- An upgrade uses the configured upgrade fee (or the positive difference
+  between annual tier fees) and takes effect for the remainder of the current
+  membership period after staff verifies payment.
+- The existing staff payment verification, receipt and certificate workflow is
+  retained. A request does not activate or extend membership until payment is
+  verified successfully.
+- Reminder settings are read from `membership_settings` (defaults: 30, 7 and
+  1 days before expiry; 14-day grace period).
+- Run `email__templates/send_reminders.php` once daily from the operating
+  system's scheduler. It processes memberships that have passed the grace
+  period, queues due reminders and sends queued reminder emails when SMTP is
+  configured. The script is CLI-only; do not expose it as a public web page.
+
+Example Windows Task Scheduler action (adjust the PHP and project paths):
+`C:\\xampp\\php\\php.exe C:\\xampp\\htdocs\\membership_management\\email__templates\\send_reminders.php`

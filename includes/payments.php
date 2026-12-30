@@ -10,28 +10,58 @@ function payment_reference_number(int $paymentId): string
 
 function start_renewal(mysqli $conn, int $userId, string $note = ''): int
 {
+    $member = member_record($conn, $userId);
+    $terms = membership_terms($conn, $member);
+    $current = $terms['current'];
+    if (!$current) {
+        throw new DomainException('There is no current membership to renew.');
+    }
+    return start_membership_change($conn, $userId, (int)$current['category_id'], $note);
+}
+
+/** Create a renewal (same tier) or upgrade (higher tier) request. */
+function start_membership_change(mysqli $conn, int $userId, int $categoryId, string $note = ''): int
+{
     if (mb_strlen($note) > 255) {
         throw new DomainException('Enter a note of up to 255 characters.');
     }
-    return transaction($conn, function () use ($conn, $userId, $note): int {
+    return transaction($conn, function () use ($conn, $userId, $categoryId, $note): int {
         lock_user($conn, $userId);
         $member = member_record($conn, $userId);
         $terms = membership_terms($conn, $member);
         $current = $terms['current'];
-        if (!in_array(membership_status($current, settings($conn)), ['Active', 'Expiring', 'Grace'], true)
+        $status = membership_status($current, settings($conn));
+        if (!$current || !in_array($status, ['Active', 'Expiring', 'Grace'], true)
             || !$current['tier_active'] || $terms['future'] || $terms['pending'] || open_application($conn, $userId)) {
-            throw new DomainException('Renewal is unavailable while another request is open or your tier is unavailable.');
+            throw new DomainException('A renewal or upgrade is unavailable while another request is open or your membership is not eligible.');
         }
-
+        $tier = $conn->execute_query(
+            'SELECT * FROM membership_category WHERE category_id = ? AND is_active = 1 AND is_deleted = 0',
+            [$categoryId]
+        )->fetch_assoc();
+        if (!$tier) {
+            throw new DomainException('Choose an available membership tier.');
+        }
+        $sameTier = (int)$tier['category_id'] === (int)$current['category_id'];
+        if (!$sameTier && (int)$tier['tier_rank'] <= (int)$current['tier_rank']) {
+            throw new DomainException('You can renew your current tier or upgrade to a higher tier only.');
+        }
+        $type = $sameTier ? 'Renewal' : 'Upgrade';
+        $annualFee = (string)$tier['new_membership_fee'];
+        $currentAnnual = (string)($current['annual_fee_snapshot'] ?? $current['new_membership_fee']);
+        $fee = $sameTier
+            ? (string)$tier['renewal_fee']
+            : (string)($tier['upgrade_fee'] ?? decimal_amount(max(0, amount_cents($annualFee) - amount_cents($currentAnnual))));
         $conn->execute_query(
             "INSERT INTO membership_subscription
                 (member_id, category_id, s_type, s_status, record_created_date, previous_subscription_id,
                  fee_due, annual_fee_snapshot, request_note)
-             VALUES (?, ?, 'Renewal', 'Pending', NOW(), ?, ?, ?, ?)",
-            [$member['member_id'], $current['category_id'], $current['subscription_id'],
-             $current['renewal_fee'], $current['new_membership_fee'], $note]
+             VALUES (?, ?, ?, 'Pending', NOW(), ?, ?, ?, ?)",
+            [$member['member_id'], $categoryId, $type, $current['subscription_id'], $fee, $annualFee, $note]
         );
-        return (int)$conn->insert_id;
+        $id = (int)$conn->insert_id;
+        audit($conn, $userId, $userId, $type . ' requested', 'membership_subscription', $id, null, 'Pending');
+        return $id;
     });
 }
 
@@ -40,16 +70,26 @@ function record_payment(mysqli $conn, int $userId, array $posted): int
     $subscriptionId = whole_number(field($posted, 'subscription_id'), 1, PHP_INT_MAX);
     $methodId = whole_number(field($posted, 'method_id'), 1, PHP_INT_MAX);
     $reference = field($posted, 'reference');
-    if (!$subscriptionId || !$methodId || $reference === '' || mb_strlen($reference) > 50) {
-        throw new DomainException('Choose a payment method and enter a reference of up to 50 characters.');
+    if (!$subscriptionId || !$methodId || mb_strlen($reference) > 50) {
+        throw new DomainException('Choose a payment method and enter a valid reference of up to 50 characters.');
     }
     $method = $conn->execute_query(
-        'SELECT requires_proof FROM payment_method WHERE pm_id = ?', [$methodId]
+        'SELECT description, requires_proof FROM payment_method WHERE pm_id = ? AND is_deleted = 0', [$methodId]
     )->fetch_assoc();
     if (!$method) {
         throw new DomainException('Choose an available payment method.');
     }
-    $proof = optional_proof('payment_proof', (bool)$method['requires_proof']);
+    $isCash = strtolower(trim((string)$method['description'])) === 'cash';
+    if ($isCash) {
+        // Cash has no bank/transaction reference. Staff will confirm physical receipt.
+        $reference = 'CASH';
+    } elseif ($reference === '') {
+        throw new DomainException('Enter the transaction reference for the selected payment method.');
+    }
+    if (mb_strlen($reference) > 50) {
+        throw new DomainException('Enter a reference of up to 50 characters.');
+    }
+    $proof = optional_proof('payment_proof', !$isCash && (bool)$method['requires_proof']);
 
     return transaction($conn, function () use ($conn, $userId, $subscriptionId, $methodId, $reference, $proof): int {
         lock_user($conn, $userId);
@@ -167,7 +207,7 @@ function activate_subscription(mysqli $conn, array $user, array $payment, int $a
     $type = $payment['s_type'];
     if ($terms['future'] || (int)($terms['pending']['subscription_id'] ?? 0) !== $id
         || (int)($payment['previous_subscription_id'] ?? 0) !== (int)($current['subscription_id'] ?? 0)
-        || ($type === 'Upgrade' && !in_array($status, ['Active', 'Expiring'], true))) {
+        || ($type === 'Upgrade' && !in_array($status, ['Active', 'Expiring', 'Grace'], true))) {
         throw new DomainException('The membership period has changed. Review this payment before recording a decision.');
     }
 
@@ -284,14 +324,23 @@ function update_payment_record(mysqli $conn, int $userId, int $paymentId, array 
         $methodId = whole_number(field($data, 'method_id'), 1, PHP_INT_MAX);
         $reference = field($data, 'reference');
         $method = $methodId
-            ? $conn->execute_query('SELECT requires_proof FROM payment_method WHERE pm_id = ?', [$methodId])->fetch_assoc()
+            ? $conn->execute_query('SELECT description, requires_proof FROM payment_method WHERE pm_id = ? AND is_deleted = 0', [$methodId])->fetch_assoc()
             : null;
-        if (!$method || $reference === '' || mb_strlen($reference) > 50) {
-            throw new DomainException('Choose a payment method and enter a reference of up to 50 characters.');
+        if (!$method) {
+            throw new DomainException('Choose an available payment method.');
+        }
+        $isCash = strtolower(trim((string)$method['description'])) === 'cash';
+        if ($isCash) {
+            $reference = 'CASH';
+        } elseif ($reference === '' || strtoupper($reference) === 'CASH') {
+            throw new DomainException('Enter the transaction reference for the selected payment method.');
+        }
+        if (mb_strlen($reference) > 50) {
+            throw new DomainException('Enter a reference of up to 50 characters.');
         }
 
         $sameMethod = $methodId === (int)$old['pm_id'];
-        $proof = optional_proof('payment_proof', (bool)$method['requires_proof'] && !($sameMethod && $old['has_proof']));
+        $proof = optional_proof('payment_proof', !$isCash && (bool)$method['requires_proof'] && !($sameMethod && $old['has_proof']));
         if ($proof || !$sameMethod) {
             $conn->execute_query(
                 'UPDATE payments SET slip_path = ?, mime_type = ?, file_content = ? WHERE payment_id = ?',

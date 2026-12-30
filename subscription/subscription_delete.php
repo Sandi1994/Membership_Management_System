@@ -10,12 +10,12 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
     try {
         check_form_token();
         close_request($conn, (int)$account['user_id'], false, subscriptionId: $id);
-        flash_redirect('subscription_view.php?id=' . $id, 'Subscription request withdrawn.');
+        flash_redirect('subscription_view.php?id=' . $id, 'Membership request withdrawn.');
     } catch (Throwable $failure) {
         $error = request_error($failure);
     }
 }
-workspace_start('Withdraw subscription request', $account, 'subscription/subscription_list.php');
+workspace_start('Withdraw membership request', $account, 'subscription/subscription_view.php');
 show_error($error);
 ?>
 <section class="workspace-panel">

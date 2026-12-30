@@ -202,9 +202,10 @@ function show_error(string $message): void
     }
 }
 
-function state_badge(string $state): void
+function state_badge(string $state, ?string $label = null): void
 {
-    echo '<span class="state state-' . state_class($state) . '">' . h($state) . '</span>';
+    $displayLabel = $label ?? $state;
+    echo '<span class="state state-' . state_class($state) . '">' . h($displayLabel) . '</span>';
 }
 
 function csrf_input(): void
