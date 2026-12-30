@@ -29,7 +29,7 @@ Use your email or generated user number to sign in. Use separate browser profile
 | `membership_application/` | `application.php` or `review.php` | Submit, view, edit pending applications, withdraw, check evidence, approve, or reject |
 | `memberships/` | `membership_view.php` or `membership_list.php` | Create a membership by verifying an approved application’s payment, view the record, edit member details, and cancel |
 | `subscription/` | `subscription_list.php` | Create renewal requests, view periods, change pending request notes, and withdraw requests. Upgrades and reactivations start with an application |
-| `payments/` | `payment_list.php` | Record, view, edit, or withdraw unverified payments. Staff verify payments and issue PDF documents |
+| `payments/` | `payment_view.php` | Record, view, edit, or withdraw unverified payments. Staff verify payments and issue PDF documents |
 | `email__templates/` | `template_list.php` and `reminder_management.php` | Create, read, edit, soft-delete, or restore templates, run the reminder batch, and view delivery status |
 | `audit_logs/` | `audit_list.php` | Read automatic events, create or edit manager notes, and soft-delete or restore entries |
 | `admin/` | `settings.php` and `reports.php` | Update the reminder schedule, grace period, and account roles. View membership counts, verified collections, and export CSV |

@@ -3,7 +3,7 @@
 require_once __DIR__ . '/../config/config.php';
 require_once __DIR__ . '/../includes/account.php';
 require_once __DIR__ . '/../includes/workspace.php';
-require_once __DIR__ . '/revise_payment.php';
+require_once __DIR__ . '/../includes/payments.php';
 
 $account = require_account($conn, '../', [NON_MEMBER, MEMBER]);
 $id = whole_number(field($_GET, 'id'), 1, PHP_INT_MAX);
@@ -16,13 +16,13 @@ $error = '';
 if ($_SERVER['REQUEST_METHOD'] === 'POST') {
     try {
         check_form_token();
-        revise_payment($conn, (int)$account['user_id'], $id, null);
-        flash_redirect('payment_list.php?id=' . $id, 'Payment submission withdrawn.');
+        withdraw_payment_record($conn, (int)$account['user_id'], $id);
+        flash_redirect('payment_view.php?id=' . $id, 'Payment submission withdrawn.');
     } catch (Throwable $failure) {
         $error = request_error($failure);
     }
 }
-workspace_start('Withdraw payment #' . $id, $account, 'payments/payment_list.php');
+workspace_start('Withdraw payment #' . $id, $account, 'payments/payment_view.php');
 show_error($error);
 ?>
 <section class="workspace-panel">
@@ -34,6 +34,6 @@ show_error($error);
         </form>
     <?php endif; ?>
 </section>
-<a class="btn btn-outline-success" href="payment_list.php?id=<?= $id ?>">Back to payment</a>
+<a class="btn btn-outline-success" href="payment_view.php?id=<?= $id ?>">Back to payment</a>
 <?php workspace_end(); ?>
 

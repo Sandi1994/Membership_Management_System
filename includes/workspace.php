@@ -44,8 +44,8 @@ function workspace_header(?array $account, string $current, string $baseUrl, boo
             $tiers,
         ];
         $payments = [
-            [$office ? 'Payment review' : 'My payments', 'credit-card', 'payments/payment_list.php'],
-            [$office ? 'Receipts and certificates' : 'My receipts and certificates', 'receipt', 'payments/payment_list.php?stage=Success'],
+            [$office ? 'Payment review' : 'My payments', 'credit-card', 'payments/payment_view.php'],
+            [$office ? 'Receipts and certificates' : 'My receipts and certificates', 'receipt', 'payments/payment_view.php?stage=Success'],
         ];
         if (!$office) {
             $payments[] = ['Submit payment', 'plus-circle', 'payments/payment_create.php'];

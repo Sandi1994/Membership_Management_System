@@ -65,7 +65,7 @@ if (isset($_GET['id']) && !$editingApplication) {
         <?php if ($app['m_status'] === 'Pending'): ?>
             <a class="btn btn-success" href="application_edit.php?id=<?= $id ?>">Edit application</a>
         <?php endif; ?>
-        <?php if (in_array($app['m_status'], ['Pending', 'Checked'], true) || $app['payment_stage'] === 'Pending'): ?>
+        <?php if (($app['payment_stage'] ?? '') !== 'Active' && ($app['payment_stage'] ?? '') !== 'Success' && $app['m_status'] !== 'Approved' && (in_array($app['m_status'], ['Pending', 'Checked'], true) || ($app['payment_stage'] ?? '') === 'Pending')): ?>
             <button class="btn btn-outline-danger" type="button" id="openWithdrawApplicationModal">
                 Withdraw application
             </button>
@@ -75,7 +75,7 @@ if (isset($_GET['id']) && !$editingApplication) {
         <?php endif; ?>
     </div>
 
-    <?php if (in_array($app['m_status'], ['Pending', 'Checked'], true) || $app['payment_stage'] === 'Pending'): ?>
+    <?php if (($app['payment_stage'] ?? '') !== 'Active' && ($app['payment_stage'] ?? '') !== 'Success' && $app['m_status'] !== 'Approved' && (in_array($app['m_status'], ['Pending', 'Checked'], true) || ($app['payment_stage'] ?? '') === 'Pending')): ?>
         <div class="modal fade" id="withdrawApplicationModal" tabindex="-1"
              aria-labelledby="withdrawApplicationModalLabel" aria-hidden="true">
             <div class="modal-dialog modal-dialog-centered">

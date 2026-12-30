@@ -34,6 +34,14 @@ $history = $member ? $conn->execute_query(
 
 $displayStatus = $current ? $currentStatus : ($app || $pending ? 'Pending' : 'Non-member');
 $displayName = trim(($account['f_name'] ?? '') . ' ' . ($account['l_name'] ?? ''));
+$hasSuccessfulPayment = false;
+foreach ($history as $historyPayment) {
+    if (($historyPayment['status'] ?? '') === 'Success') {
+        $hasSuccessfulPayment = true;
+        break;
+    }
+}
+$canWithdrawRequest = !$paymentOpen && $currentStatus !== 'Active' && !$hasSuccessfulPayment;
 workspace_start('My membership', $account, 'memberships/membership_view.php');
 ?>
 <style>
@@ -86,6 +94,49 @@ workspace_start('My membership', $account, 'memberships/membership_view.php');
 .membership-page .mp-request { border-left:4px solid #c5a34a; }
 .membership-page .mp-cancel { display:flex; align-items:center; justify-content:space-between; gap:1rem; flex-wrap:wrap; }
 .membership-page .mp-cancel p { margin:0; color:#718075; font-size:.9rem; }
+
+.membership-page .membership-hero { min-height:190px; }
+.membership-page .mp-card { border-radius:1.2rem; }
+.membership-page .membership-layout { gap:1.25rem; }
+.membership-page .mp-request { background:linear-gradient(135deg,#fffef9 0%,#f2f7ed 100%); }
+.membership-page .mp-request .mp-section-head { padding-bottom:.85rem; border-bottom:1px solid #e5ece2; }
+.membership-page .mp-request > p { padding:.7rem .85rem; margin-bottom:.65rem!important; border-radius:.75rem; background:rgba(255,255,255,.72); }
+.membership-page .mp-application-progress { display:flex; align-items:center; justify-content:space-between; flex-wrap:wrap; gap:.8rem 1rem; padding:.8rem .9rem; margin-bottom:.65rem; border-radius:.75rem; background:rgba(255,255,255,.78); }
+.membership-page .mp-application-progress > a { color:#087f78; font-weight:700; }
+.membership-page .mp-progress-statuses { display:flex; align-items:center; flex-wrap:wrap; gap:.55rem 1rem; }
+.membership-page .mp-progress-label { display:inline-flex; align-items:center; gap:.35rem; color:#718075; font-size:.84rem; font-weight:650; }
+.membership-page .mp-table { border-collapse:separate; border-spacing:0; }
+.membership-page .mp-table thead th:first-child { border-radius:.7rem 0 0 .7rem; }
+.membership-page .mp-table thead th:last-child { border-radius:0 .7rem .7rem 0; }
+.membership-page .mp-table tbody tr:hover { background:#f8faf5; }
+.membership-page .mp-table tbody td { padding:1rem .8rem; }
+.membership-page .mp-documents { display:flex; flex-wrap:wrap; align-items:center; gap:.4rem; min-width:145px; }
+.membership-page .mp-document-link, .membership-page .mp-print-link {
+    display:inline-flex; align-items:center; gap:.35rem; padding:.42rem .62rem; border:1px solid #dce8dc;
+    border-radius:.6rem; color:#087f78; background:#f5f9f2; text-decoration:none; font-size:.82rem; font-weight:700;
+}
+.membership-page .mp-document-link:hover, .membership-page .mp-print-link:hover { color:#075d57; background:#eaf3e8; border-color:#b9d1bd; }
+.membership-page .mp-print-link { color:#65766a; background:#fffef9; }
+.membership-page .mp-section-head { padding-bottom:.8rem; border-bottom:1px solid #edf1e9; }
+.membership-page .mp-history-links {
+    display:flex; flex-wrap:wrap; align-items:center; gap:.7rem;
+    margin-top:1.15rem; padding-top:1rem; border-top:1px solid #edf1e9;
+}
+.membership-page .mp-history-link {
+    display:inline-flex; align-items:center; gap:.6rem; min-height:42px; padding:.58rem .9rem;
+    border:1px solid #dce8dc; border-radius:.75rem; color:#087f78; background:#f5f9f2;
+    text-decoration:none; font-size:.88rem; font-weight:700; transition:background .18s ease,border-color .18s ease,transform .18s ease;
+}
+.membership-page .mp-history-link i { color:#a48637; font-size:1rem; }
+.membership-page .mp-history-link .mp-link-arrow { color:#718075; font-size:.8rem; margin-left:.1rem; }
+.membership-page .mp-history-link:hover { color:#075d57; background:#eaf3e8; border-color:#b9d1bd; transform:translateY(-1px); }
+@media(max-width:480px) { .membership-page .mp-history-links { align-items:stretch; flex-direction:column; } .membership-page .mp-history-link { justify-content:space-between; } }
+.membership-page .mp-cancel { padding:.25rem 0; }
+.membership-page .mp-cancel .btn { border-radius:.7rem; font-weight:700; }
+@media(max-width:767.98px) {
+    .membership-page .mp-table { min-width:700px; }
+    .membership-page .mp-documents { min-width:130px; }
+}
 @media(max-width:767.98px) { .membership-page .membership-layout { grid-template-columns:1fr; } .membership-page .hero-mark { width:4.5rem;height:4.5rem;font-size:1.8rem;border-radius:1.2rem; } }
 @media(max-width:480px) { .membership-page .membership-hero { align-items:flex-start; } .membership-page .hero-mark { width:3.4rem;height:3.4rem;font-size:1.35rem; } .membership-page .membership-details { grid-template-columns:1fr; } }
 </style>
@@ -154,7 +205,7 @@ workspace_start('My membership', $account, 'memberships/membership_view.php');
             <div>
                 <a class="quick-link" href="../membership_application/application.php">My applications <i class="bi bi-arrow-up-right"></i></a>
                 <a class="quick-link" href="../subscription/subscription_list.php">My subscriptions <i class="bi bi-arrow-up-right"></i></a>
-                <a class="quick-link" href="../payments/payment_list.php">Payment records <i class="bi bi-arrow-up-right"></i></a>
+                <a class="quick-link" href="../payments/payment_view.php">Payment records <i class="bi bi-arrow-up-right"></i></a>
             </div>
         </aside>
     </div>
@@ -166,17 +217,31 @@ workspace_start('My membership', $account, 'memberships/membership_view.php');
                 <span class="mp-icon gold"><i class="bi bi-hourglass-split" aria-hidden="true"></i></span>
             </div>
             <?php if ($app): ?>
-                <p class="mb-3"><a href="../membership_application/application.php?id=<?= h($app['application_id']) ?>"><?= h($app['request_type']) ?> application #<?= h($app['application_id']) ?></a> · <?php state_badge($app['m_status']); ?></p>
+                <div class="mp-application-progress">
+                    <a href="../membership_application/application.php?id=<?= h($app['application_id']) ?>">
+                        <?= h($app['request_type']) ?> application · <?= h(application_reference((int)$app['application_id'])) ?>
+                    </a>
+                    <div class="mp-progress-statuses">
+                        <span class="mp-progress-label">Application: <?php state_badge($app['m_status']); ?></span>
+                        <?php if (($app['payment_status'] ?? '') === 'Success'): ?>
+                            <span class="mp-progress-label">Payment: <span class="badge rounded-pill text-bg-success">Approved</span></span>
+                        <?php elseif (!empty($app['payment_status'])): ?>
+                            <span class="mp-progress-label">Payment: <?php state_badge($app['payment_status']); ?></span>
+                        <?php elseif (in_array(($app['m_status'] ?? ''), ['Checked', 'Approved'], true)): ?>
+                            <span class="mp-progress-label">Payment: <span class="badge rounded-pill text-bg-warning">Awaiting payment</span></span>
+                        <?php endif; ?>
+                    </div>
+                </div>
             <?php endif; ?>
             <?php if ($pending): ?>
                 <p class="mb-3"><?= h($pending['s_type']) ?> · <?= h($pending['tier']) ?> · <strong><?= h(money($pending['fee_due'])) ?></strong></p>
                 <?php if ($paymentOpen): ?>
-                    <p class="mp-muted mb-3">Your payment is awaiting staff review. <a href="../payments/payment_list.php">View payment details</a>.</p>
+                    <p class="mp-muted mb-3">Your payment is awaiting staff review. <a href="../payments/payment_view.php">View payment details</a>.</p>
                 <?php elseif ($pending['fee_due'] !== null): ?>
                     <a class="btn btn-success mb-2" href="../payments/payment_create.php"><i class="bi bi-upload me-1"></i> Submit payment for verification</a>
                 <?php endif; ?>
             <?php endif; ?>
-            <?php if (!$paymentOpen): ?>
+            <?php if ($canWithdrawRequest): ?>
                 <?php if ($app): ?><a class="btn btn-outline-secondary btn-sm ms-1" href="../membership_application/application_delete.php?id=<?= h($app['application_id']) ?>">Withdraw request</a>
                 <?php elseif ($pending): ?><a class="btn btn-outline-secondary btn-sm ms-1" href="../subscription/subscription_delete.php?id=<?= h($pending['subscription_id']) ?>">Withdraw renewal request</a><?php endif; ?>
             <?php endif; ?>
@@ -189,7 +254,7 @@ workspace_start('My membership', $account, 'memberships/membership_view.php');
             <span class="mp-icon"><i class="bi bi-receipt-cutoff" aria-hidden="true"></i></span>
         </div>
         <?php if (!$history): ?>
-            <div class="workspace-empty"><i class="bi bi-wallet2" aria-hidden="true"></i><strong>No payment records yet</strong><p>Your payment history and downloadable documents will appear here when available.</p><a href="../payments/payment_list.php" class="btn btn-outline-success btn-sm mt-2">Open my payments</a></div>
+            <div class="workspace-empty"><i class="bi bi-wallet2" aria-hidden="true"></i><strong>No payment records yet</strong><p>Your payment history and downloadable documents will appear here when available.</p><a href="../payments/payment_view.php" class="btn btn-outline-success btn-sm mt-2">Open my payments</a></div>
         <?php else: ?>
             <div class="table-responsive">
                 <table class="table mp-table">
@@ -201,25 +266,28 @@ workspace_start('My membership', $account, 'memberships/membership_view.php');
                             <td><strong><?= h(money($payment['amount'])) ?></strong><br><span class="small text-secondary"><?= h($payment['method'] . ' · ' . $payment['reference_no']) ?></span></td>
                             <td><?= h(date_label($payment['payemnt_date'])) ?></td>
                             <td><?php state_badge($payment['status']); ?><?php if ($payment['verification_notes']): ?><div class="small timeline-note mt-1"><?= h($payment['verification_notes']) ?></div><?php endif; ?></td>
-                            <td>
-                                <?php if ($payment['status'] === 'Success' && $payment['receipt_no']): ?><a class="d-block" href="../payments/download.php?kind=receipt&amp;id=<?= h($payment['payment_id']) ?>"><i class="bi bi-file-earmark-pdf me-1"></i>Receipt</a><?php endif; ?>
-                                <?php if ($payment['status'] === 'Success' && $payment['certificate_no']): ?><a class="d-block" href="../payments/download.php?kind=certificate&amp;id=<?= h($payment['payment_id']) ?>"><i class="bi bi-award me-1"></i>Certificate</a><a class="d-block small" href="../payments/download.php?kind=certificate&amp;id=<?= h($payment['payment_id']) ?>&amp;format=print">Print view</a><?php endif; ?>
-                                <?php if ($payment['status'] !== 'Success' || (!$payment['receipt_no'] && !$payment['certificate_no'])): ?><span class="text-secondary small">—</span><?php endif; ?>
-                            </td>
+                            <td><div class="mp-documents">
+                                <?php if ($payment['status'] === 'Success' && $payment['receipt_no']): ?><a class="mp-document-link" href="../payments/download.php?kind=receipt&amp;id=<?= h($payment['payment_id']) ?>"><i class="bi bi-file-earmark-pdf me-1"></i>Receipt</a><?php endif; ?>
+                                <?php if ($payment['status'] === 'Success' && $payment['certificate_no']): ?><a class="mp-document-link" href="../payments/download.php?kind=certificate&amp;id=<?= h($payment['payment_id']) ?>&amp;format=print"><i class="bi bi-award me-1"></i>Certificate</a><?php endif; ?>
+                                <?php if ($payment['status'] !== 'Success' || (!$payment['receipt_no'] && !$payment['certificate_no'])): ?><span class="text-secondary small">No documents available</span><?php endif; ?>
+                            </div></td>
                         </tr>
                     <?php endforeach; ?>
                     </tbody>
                 </table>
             </div>
-            <div class="mt-3"><a href="../payments/payment_list.php">View all payments</a> <span class="text-secondary mx-1">·</span> <a href="../subscription/subscription_list.php">View subscriptions</a></div>
+            <div class="mp-history-links" aria-label="More membership records">
+                <a class="mp-history-link" href="../payments/payment_view.php"><i class="bi bi-receipt-cutoff" aria-hidden="true"></i><span>View all payments</span><i class="bi bi-arrow-up-right mp-link-arrow" aria-hidden="true"></i></a>
+                <a class="mp-history-link" href="../subscription/subscription_list.php"><i class="bi bi-calendar2-check" aria-hidden="true"></i><span>View subscriptions</span><i class="bi bi-arrow-up-right mp-link-arrow" aria-hidden="true"></i></a>
+            </div>
         <?php endif; ?>
     </section>
 
     <?php if ($canChange && !$paymentOpen): ?>
         <section class="mp-card mp-section">
             <div class="mp-cancel">
-                <div><h3 class="mb-1">Membership preferences</h3><p>Review your membership cancellation options.</p></div>
-                <a class="btn btn-outline-danger" href="membership_delete.php"><i class="bi bi-x-circle me-1"></i> Review cancellation</a>
+                <div><h3 class="mb-1">Membership cancellation</h3><p>Request cancellation of your active membership.</p></div>
+                <a class="btn btn-outline-danger" href="membership_delete.php"><i class="bi bi-x-circle me-1"></i> Request cancellation</a>
             </div>
         </section>
     <?php endif; ?>

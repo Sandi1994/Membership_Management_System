@@ -42,7 +42,7 @@ if ($office) {
     )->fetch_assoc();
     $quickActions = [
         ['Review applications', 'Open the review queue', 'clipboard-check', 'membership_application/review.php'],
-        ['Verify payments', 'Check payment evidence', 'credit-card', 'payments/payment_list.php'],
+        ['Verify payments', 'Check payment evidence', 'credit-card', 'payments/payment_view.php'],
         ['View reports', 'See membership and payment totals', 'bar-chart-line', 'admin/reports.php'],
         [$isManager ? 'Manage membership tiers' : 'Browse membership tiers', 'Review fees and eligibility', 'award', 'membership_tier/category_view.php'],
     ];
@@ -81,7 +81,7 @@ if ($office) {
         ['My applications', 'Apply or follow a request', 'file-earmark-text', 'membership_application/application.php'],
         ['My membership', 'View membership status and dates', 'person-vcard', 'memberships/membership_view.php'],
         ['Browse membership tiers', 'Compare fees and eligibility', 'award', 'membership_tier/category_view.php'],
-        ['My payments', 'Review payment history and receipts', 'receipt', 'payments/payment_list.php'],
+        ['My payments', 'Review payment history and receipts', 'receipt', 'payments/payment_view.php'],
     ];
 }
 workspace_start('Dashboard', $account, 'dashboard.php', '', showHeading: false);

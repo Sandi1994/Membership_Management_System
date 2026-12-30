@@ -13,7 +13,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
     try {
         check_form_token();
         $id = record_payment($conn, $userId, $_POST);
-        flash_redirect('payment_list.php?id=' . $id, 'Payment submitted for staff verification.');
+        flash_redirect('payment_view.php?id=' . $id, 'Payment submitted for staff verification.');
     } catch (Throwable $failure) {
         $error = request_error($failure);
     }
@@ -22,30 +22,117 @@ $methods = $conn->query('SELECT * FROM payment_method ORDER BY pm_id')->fetch_al
 $selectedMethod = (int)field($_POST, 'method_id');
 $reference = field($_POST, 'reference');
 $hasProof = false;
+$referenceForFilename = trim(preg_replace('/[^A-Za-z0-9_-]+/', '_', $reference), '_');
+$userNumber = (string)($account['user_no'] ?? 'YourUserNo');
+$suggestedFilename = $userNumber . '_' . ($referenceForFilename !== '' ? $referenceForFilename : 'PaymentReference');
 workspace_start('Submit membership payment', $account, 'payments/payment_create.php');
 show_error($error);
 ?>
-<section class="workspace-panel">
-    <?php if (!$pending || $pending['fee_due'] === null): ?>
-        <p class="mb-0">You have no membership requests awaiting payment.</p>
-    <?php elseif (payment_in_review($conn, (int)$pending['subscription_id'])): ?>
-        <p class="mb-0">Staff are reviewing the payment for this request. <a href="payment_list.php">View your payments</a>.</p>
-    <?php else: ?>
-        <h2><?= h($pending['tier']) ?> · <?= h($pending['s_type']) ?></h2>
-        <p class="summary-value"><?= h(money($pending['fee_due'])) ?></p>
-        <?php if (amount_cents($pending['fee_due']) === 0): ?>
-            <p>Select Cash and use NO-FEE as the reference so staff can confirm the request.</p>
-        <?php else: ?>
-            <p>Enter the reference from the payment you made through the institute.</p>
-        <?php endif; ?>
-        <form method="post" enctype="multipart/form-data" class="row g-3">
-            <?php csrf_input(); ?>
-            <input type="hidden" name="subscription_id" value="<?= h($pending['subscription_id']) ?>">
-            <?php require __DIR__ . '/payment_fields.php'; ?>
-            <div class="col-12"><button class="btn btn-success" type="submit">Submit payment for verification</button></div>
-        </form>
-    <?php endif; ?>
-</section>
-<a class="btn btn-outline-success" href="payment_list.php">My payments</a>
+<style>
+.pay-hero{position:relative;overflow:hidden;border:1px solid rgba(48,82,61,.12);border-radius:22px;padding:1.5rem 1.7rem;background:linear-gradient(120deg,#fffdf5 0%,#f0f7ed 62%,#e5f2e8 100%);box-shadow:0 12px 30px rgba(35,65,47,.06);margin-bottom:1.25rem}
+.pay-hero:after{content:"";position:absolute;width:190px;height:190px;border:24px solid rgba(191,157,54,.10);border-radius:50%;right:-65px;top:-105px}
+.pay-kicker{font-size:.76rem;font-weight:800;letter-spacing:.12em;text-transform:uppercase;color:#0d8279}
+.pay-hero h2{font-weight:800;color:#294a38;margin:.25rem 0 .35rem}
+.pay-hero p{color:#68766d;margin:0;max-width:680px}
+.pay-shell{border:1px solid rgba(48,82,61,.12);border-radius:22px;background:rgba(255,255,255,.88);box-shadow:0 12px 30px rgba(35,65,47,.055);padding:1.35rem}
+.pay-section-title{font-weight:800;color:#294a38;margin-bottom:1rem}
+.pay-summary{height:100%;border-radius:18px;padding:1.25rem;background:linear-gradient(145deg,#31533e,#244333);color:#fff;position:relative;overflow:hidden}
+.pay-summary:after{content:"";position:absolute;width:125px;height:125px;border:18px solid rgba(255,255,255,.08);border-radius:50%;right:-45px;bottom:-60px}
+.pay-summary .small{color:rgba(255,255,255,.72)}.pay-summary .amount{font-size:clamp(1.7rem,3vw,2.25rem);font-weight:800;letter-spacing:-.03em}
+.pay-icon{display:inline-grid;place-items:center;width:48px;height:48px;border-radius:15px;background:#e8c95c;color:#294a38;font-size:1.45rem;margin-bottom:1rem}
+.pay-form-label{font-weight:700;color:#294a38}.pay-help{border-radius:13px;background:#f4f7ef;border:1px solid #e2eadc;padding:.85rem 1rem;color:#66756a;font-size:.88rem}
+.pay-field .form-control,.pay-field .form-select{min-height:48px;border-radius:12px;border-color:#d5dfd5}.pay-field .form-control:focus,.pay-field .form-select:focus{border-color:#0d8279;box-shadow:0 0 0 .2rem rgba(13,130,121,.12)}
+.pay-btn{border-radius:12px;padding:.7rem 1.15rem;font-weight:750}.pay-info{border:1px solid #e4eadf;border-radius:15px;padding:1rem;background:#fbfcf8;height:100%}.pay-info .label{font-size:.76rem;text-transform:uppercase;letter-spacing:.06em;color:#78847b;font-weight:800;margin-bottom:.3rem}.pay-info .value{color:#294a38;font-weight:650;overflow-wrap:anywhere}
+.pay-table-wrap{border:1px solid #e3eade;border-radius:16px;overflow:hidden}.pay-table{margin:0;vertical-align:middle}.pay-table thead th{background:#eef4e6;color:#36533d;font-size:.8rem;text-transform:uppercase;letter-spacing:.035em;border:0;padding:1rem .85rem;white-space:nowrap}.pay-table tbody td{padding:1rem .85rem;border-color:#edf1e9}.pay-table tbody tr:hover{background:#fbfcf7}.pay-ref{font-weight:800;color:#087f78;text-decoration:none}.pay-ref:hover{text-decoration:underline}.pay-filter{background:#f8faf5;border:1px solid #e5ebdf;border-radius:16px;padding:1rem}.pay-empty{border:1px dashed #cbd9ca;background:#fbfcf8;border-radius:16px;padding:2rem;text-align:center;color:#6b786e}
+@media(max-width:767.98px){.pay-hero{padding:1.2rem}.pay-shell{padding:1rem}.pay-table thead th,.pay-table tbody td{padding:.75rem .65rem}}
+</style>
+<div class="pay-hero">
+    <div class="pay-kicker">MemberConnect · Payments</div>
+    <h2>Submit membership payment</h2>
+    <p>Provide your payment details and attach the supporting evidence so the membership team can verify your submission.</p>
+</div>
+<?php if (!$pending || $pending['fee_due'] === null): ?>
+    <section class="pay-shell text-center py-5">
+        <div class="pay-icon">✓</div><h3 class="pay-section-title">No payment is due right now</h3>
+        <p class="text-secondary mb-3">There are no membership requests awaiting payment on your account.</p>
+        <a class="btn btn-outline-success pay-btn" href="payment_view.php">View my payments</a>
+    </section>
+<?php elseif (payment_in_review($conn, (int)$pending['subscription_id'])): ?>
+    <section class="pay-shell text-center py-5">
+        <div class="pay-icon">⌛</div><h3 class="pay-section-title">Your payment is being reviewed</h3>
+        <p class="text-secondary mb-3">The membership team is checking the payment details. You can follow its progress from My Payments.</p>
+        <a class="btn btn-success pay-btn" href="payment_view.php">View payment status</a>
+    </section>
+<?php else: ?>
+<div class="row g-4 align-items-stretch">
+    <div class="col-lg-4">
+        <aside class="pay-summary">
+            <div class="pay-icon">₨</div><div class="small text-uppercase fw-bold mb-2">Payment summary</div>
+            <div class="h5 fw-bold mb-1"><?= h($pending['tier']) ?></div>
+            <div class="small mb-4"><?= h($pending['s_type']) ?> membership</div>
+            <div class="small">Amount due</div><div class="amount"><?= h(money($pending['fee_due'])) ?></div>
+            <hr class="border-light opacity-25 my-4">
+            <div class="small">Please check the amount and payment method before submitting. Your payment will remain pending until staff verification.</div>
+        </aside>
+    </div>
+    <div class="col-lg-8">
+        <section class="pay-shell h-100">
+            <h3 class="pay-section-title">Payment information</h3>
+            <?php if (amount_cents($pending['fee_due']) === 0): ?>
+                <div class="alert alert-info rounded-3">This request has no fee. Select Cash and enter <strong>NO-FEE</strong> as the transaction reference so staff can confirm it.</div>
+            <?php else: ?>
+                <p class="text-secondary mb-4">Enter the transaction reference shown on your payment receipt or confirmation.</p>
+            <?php endif; ?>
+            <form method="post" enctype="multipart/form-data" class="row g-3">
+                <?php csrf_input(); ?>
+                <input type="hidden" name="subscription_id" value="<?= h($pending['subscription_id']) ?>">
+                <div class="col-md-6 pay-field">
+                    <label for="method_id" class="form-label pay-form-label">Payment method <span class="text-danger">*</span></label>
+                    <select class="form-select" name="method_id" id="method_id" required>
+                        <option value="">Choose a method</option>
+                        <?php foreach ($methods as $method): ?>
+                            <option value="<?= h($method['pm_id']) ?>" data-requires-proof="<?= $method['requires_proof'] ? '1' : '0' ?>" <?= $selectedMethod === (int)$method['pm_id'] ? 'selected' : '' ?>><?= h($method['description']) ?><?= $method['requires_proof'] ? ' (evidence required)' : '' ?></option>
+                        <?php endforeach; ?>
+                    </select>
+                </div>
+                <div class="col-md-6 pay-field">
+                    <label for="reference" class="form-label pay-form-label">Transaction reference number <span class="text-danger">*</span></label>
+                    <input class="form-control" name="reference" id="reference" maxlength="50" required value="<?= h($reference) ?>" placeholder="Enter your bank / receipt reference">
+                </div>
+                <div class="col-12 pay-field">
+                    <label for="payment_proof" class="form-label pay-form-label">Payment evidence <span class="text-secondary fw-normal">(if required)</span></label>
+                    <input type="file" class="form-control" name="payment_proof" id="payment_proof" accept=".pdf,.jpg,.jpeg,.png" aria-describedby="payment-help">
+                    <div class="pay-help mt-2" id="payment-help">
+                        <div class="fw-bold text-dark mb-1">Attachment guidelines</div>
+                        Upload one PDF, JPG or PNG file (maximum 2 MB). Evidence is required for Card, Payment slip and Voucher payments. Cash payments do not require an upload; staff must confirm receipt of the cash.
+                        <div class="mt-2"><strong>File naming format:</strong> <code><?= h($suggestedFilename) ?>.pdf</code> (use the correct .jpg or .png extension). Use your user number, an underscore and your transaction reference. Example: <code>100026_ABC123.pdf</code>.</div>
+                    </div>
+                </div>
+                <div class="col-12 d-flex flex-wrap gap-2 pt-2">
+                    <button class="btn btn-success pay-btn" type="submit">Submit payment for verification <span aria-hidden="true">→</span></button>
+                    <a class="btn btn-outline-success pay-btn" href="payment_view.php">My payments</a>
+                </div>
+            </form>
+        </section>
+    </div>
+</div>
+<?php endif; ?>
+<script>
+document.addEventListener('DOMContentLoaded', function () {
+    const form = document.querySelector('form[enctype="multipart/form-data"]');
+    const method = document.getElementById('method_id');
+    const evidence = document.getElementById('payment_proof');
+    if (!form || !method || !evidence) return;
+    form.addEventListener('submit', function (event) {
+        const option = method.options[method.selectedIndex];
+        const required = option && option.dataset.requiresProof === '1';
+        if (required && !evidence.files.length) {
+            event.preventDefault();
+            alert('Please upload payment evidence for the selected payment method.');
+            evidence.focus();
+        }
+    });
+});
+</script>
 <?php workspace_end(); ?>
 
