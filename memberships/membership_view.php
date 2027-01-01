@@ -16,8 +16,9 @@ $pending = $terms['pending'];
 $currentStatus = membership_status($current, settings($conn));
 $paymentOpen = $pending && payment_in_review($conn, (int)$pending['subscription_id']);
 $canChange = in_array($currentStatus, ['Active', 'Expiring', 'Grace'], true);
-$canRenew = $current && $currentStatus === 'Expiring' && !$app && !$pending && !$future && !empty($current['tier_active']);
-$canUpgrade = $canRenew;
+$canRenew = $current && in_array($currentStatus, ['Expiring', 'Grace'], true) && !$app && !$pending && !$future && !empty($current['tier_active']);
+$canRenewUpgrade = $current && $currentStatus === 'Expiring' && !$app && !$pending && !$future && !empty($current['tier_active']);
+$canUpgrade = $current && $currentStatus === 'Active' && !$app && !$pending && !$future && !empty($current['tier_active']);
 $canApply = !$app && allowed_request($terms, $currentStatus);
 $history = $member ? $conn->execute_query(
     "SELECT p.payment_id, p.amount, p.reference_no, p.payemnt_date, p.status, p.verification_notes,
@@ -33,7 +34,9 @@ $history = $member ? $conn->execute_query(
     [$member['member_id']]
 )->fetch_all(MYSQLI_ASSOC) : [];
 
-$displayStatus = $current ? $currentStatus : ($app || $pending ? 'Pending' : 'Non-member');
+$overviewTerm = $future ?: $current;
+$displayStatus = $future ? 'Active' : ($current ? $currentStatus : ($app || $pending ? 'Pending' : 'Non-member'));
+$displayStatusLabel = $future ? 'Renewal Confirmed' : ($displayStatus === 'Expiring' ? 'Membership Requires Renewal' : null);
 $displayName = trim(($account['f_name'] ?? '') . ' ' . ($account['l_name'] ?? ''));
 $hasSuccessfulPayment = false;
 foreach ($history as $historyPayment) {
@@ -106,7 +109,21 @@ workspace_start('My membership', $account, 'memberships/membership_view.php');
 .membership-page .mp-request .mp-section-head { padding-bottom:.85rem; border-bottom:1px solid #e5ece2; }
 .membership-page .mp-request > p { padding:.7rem .85rem; margin-bottom:.65rem!important; border-radius:.75rem; background:rgba(255,255,255,.72); }
 .membership-page .mp-application-progress { display:flex; align-items:center; justify-content:space-between; flex-wrap:wrap; gap:.8rem 1rem; padding:.8rem .9rem; margin-bottom:.65rem; border-radius:.75rem; background:rgba(255,255,255,.78); }
-.membership-page .mp-application-progress > a { color:#087f78; font-weight:700; }
+.membership-page .mp-application-progress > a.mp-application-link,
+.membership-page .mp-application-progress > a.mp-application-link:visited {
+    display:inline-flex; align-items:center; gap:.35rem;
+    color:#087f78 !important; background:#f5f9f2 !important;
+    border:1px solid #b9d1bd !important; text-decoration:none !important;
+    font-weight:700; line-height:1.35; opacity:1 !important;
+}
+.membership-page .mp-application-progress > a.mp-application-link:hover,
+.membership-page .mp-application-progress > a.mp-application-link:focus-visible {
+    color:#075d57 !important; background:#eaf3e8 !important;
+    border-color:#9fc3a7 !important; text-decoration:none !important;
+}
+.membership-page .mp-application-progress > a.mp-application-link:focus-visible {
+    outline:2px solid #087f78; outline-offset:2px;
+}
 .membership-page .mp-progress-statuses { display:flex; align-items:center; flex-wrap:wrap; gap:.55rem 1rem; }
 .membership-page .mp-progress-label { display:inline-flex; align-items:center; gap:.35rem; color:#718075; font-size:.84rem; font-weight:650; }
 .membership-page .mp-table { border-collapse:separate; border-spacing:0; }
@@ -161,18 +178,18 @@ workspace_start('My membership', $account, 'memberships/membership_view.php');
                 <span class="mp-icon"><i class="bi bi-person-vcard" aria-hidden="true"></i></span>
                 <div>
                     <h3 id="membership-status-heading" class="mb-1">Membership overview</h3>
-                    <span class="status-caption">Your current membership status</span>
+                    <span class="status-caption">Your current membership status<?= $future ? ' · renewed period displayed' : '' ?></span>
                 </div>
-                <?php state_badge($displayStatus, $displayStatus === 'Expiring' ? 'Membership Requires Renewal' : null); ?>
+                <?php state_badge($displayStatus, $displayStatusLabel); ?>
             </div>
 
-            <?php if ($current): ?>
+            <?php if ($overviewTerm): ?>
                 <dl class="membership-details">
                     <div class="detail-tile"><dt>Membership number</dt><dd><?= h($member['membership_no'] ?? '—') ?></dd></div>
-                    <div class="detail-tile"><dt>Membership tier</dt><dd><?= h($current['tier']) ?></dd></div>
-                    <div class="detail-tile"><dt>Start date</dt><dd><?= h(date_label($current['start_date'])) ?></dd></div>
-                    <div class="detail-tile"><dt>End date</dt><dd><?= h(date_label($current['end_date'])) ?></dd></div>
-                    <?php if ($currentStatus === 'Cancelled'): ?>
+                    <div class="detail-tile"><dt>Membership tier</dt><dd><?= h($overviewTerm['tier']) ?></dd></div>
+                    <div class="detail-tile"><dt>Start date</dt><dd><?= h(date_label($overviewTerm['start_date'])) ?></dd></div>
+                    <div class="detail-tile"><dt>End date</dt><dd><?= h(date_label($overviewTerm['end_date'])) ?></dd></div>
+                    <?php if (!$future && $currentStatus === 'Cancelled'): ?>
                         <div class="detail-tile"><dt>Cancellation date</dt><dd><?= h(date_label($current['cancelled_at'])) ?></dd></div>
                     <?php endif; ?>
                 </dl>
@@ -180,18 +197,13 @@ workspace_start('My membership', $account, 'memberships/membership_view.php');
                 <p class="mp-muted mb-0">You’re not a member yet. Once your application is approved and staff verify your payment, your membership details will appear here.</p>
             <?php endif; ?>
 
-            <?php if ($future): ?>
-                <div class="mt-3 p-3 rounded-3" style="background:#f5f7ed;border:1px solid #e5ece2">
-                    <div class="fw-bold mb-1"><i class="bi bi-calendar-check me-2" style="color:#087f78"></i>Upcoming renewal</div>
-                    <span class="mp-muted"><?= h(date_label($future['start_date'])) ?> to <?= h(date_label($future['end_date'])) ?></span>
-                </div>
-            <?php endif; ?>
-
             <div class="mp-actions membership-self-service-actions">
                 <?php if ($canRenew): ?>
                     <a class="btn btn-success" href="../subscription/subscription_create.php?mode=renewal"><i class="bi bi-arrow-repeat me-1"></i> Renew Membership</a>
                 <?php endif; ?>
-                <?php if ($canUpgrade): ?>
+                <?php if ($canRenewUpgrade): ?>
+                    <a href="../subscription/subscription_create.php?mode=renew_upgrade" class="btn btn-outline-success"><i class="bi bi-arrow-up-circle me-1"></i> Renew &amp; Upgrade</a>
+                <?php elseif ($canUpgrade): ?>
                     <a href="../subscription/subscription_create.php?mode=upgrade" class="btn btn-outline-success"><i class="bi bi-arrow-up-circle me-1"></i> Upgrade Membership</a>
                 <?php elseif ($canApply && !$current): ?>
                     <a href="../membership_application/application.php" class="btn btn-outline-success"><i class="bi bi-plus-circle me-1"></i> Apply for membership</a>
@@ -210,7 +222,7 @@ workspace_start('My membership', $account, 'memberships/membership_view.php');
             </div>
             <div>
                 <a class="quick-link" href="../membership_application/application.php">My applications <i class="bi bi-arrow-up-right"></i></a>
-                <a class="quick-link" href="../subscription/subscription_list.php">My subscriptions <i class="bi bi-arrow-up-right"></i></a>
+                <a class="quick-link" href="../subscription/subscription_list.php">Membership history <i class="bi bi-arrow-up-right"></i></a>
                 <a class="quick-link" href="../payments/payment_view.php">Payment records <i class="bi bi-arrow-up-right"></i></a>
             </div>
         </aside>
@@ -224,8 +236,8 @@ workspace_start('My membership', $account, 'memberships/membership_view.php');
             </div>
             <?php if ($app): ?>
                 <div class="mp-application-progress">
-                    <a href="../membership_application/application.php?id=<?= h($app['application_id']) ?>">
-                        <?= h($app['request_type']) ?> application · <?= h(application_reference((int)$app['application_id'])) ?>
+                    <a class="btn btn-outline-success btn-sm mp-application-link" href="../membership_application/application.php?id=<?= h($app['application_id']) ?>">
+                        <i class="bi bi-file-earmark-text me-1" aria-hidden="true"></i><?= h($app['request_type']) ?> application · <?= h(application_reference((int)$app['application_id'])) ?>
                     </a>
                     <div class="mp-progress-statuses">
                         <span class="mp-progress-label">Application: <?php state_badge($app['m_status']); ?></span>
@@ -242,7 +254,10 @@ workspace_start('My membership', $account, 'memberships/membership_view.php');
             <?php if ($pending): ?>
                 <p class="mb-3"><?= h($pending['s_type']) ?> · <?= h($pending['tier']) ?> · <strong><?= h(money($pending['fee_due'])) ?></strong></p>
                 <?php if ($paymentOpen): ?>
-                    <p class="mp-muted mb-3">Your payment is awaiting staff review. <a href="../payments/payment_view.php">View payment details</a>.</p>
+                    <p class="mp-muted mb-3 d-flex align-items-center flex-wrap gap-2">
+                        <span>Your payment is awaiting staff review.</span>
+                        <a class="btn btn-outline-success btn-sm" href="../payments/payment_view.php"><i class="bi bi-eye me-1" aria-hidden="true"></i>View payment details</a>
+                    </p>
                 <?php elseif ($pending['fee_due'] !== null): ?>
                     <a class="btn btn-success mb-2" href="../payments/payment_create.php"><i class="bi bi-upload me-1"></i> Submit payment for verification</a>
                 <?php endif; ?>

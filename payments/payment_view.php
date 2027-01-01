@@ -187,7 +187,7 @@ if (isset($_GET['id'])) {
                         <a class="payment-detail-document" href="payment_view.php?download=receipt&amp;id=<?= h($id) ?>">
                             <span class="payment-detail-document-mark" aria-hidden="true">▤</span> Payment receipt
                         </a>
-                        <a class="payment-detail-document" href="payment_view.php?download=certificate&amp;id=<?= h($id) ?>">
+                        <a class="payment-detail-document" href="payment_view.php?download=certificate&amp;id=<?= h($id) ?>&amp;format=print">
                             <span class="payment-detail-document-mark" aria-hidden="true">✧</span> Membership certificate
                         </a>
                     </div>

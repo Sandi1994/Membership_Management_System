@@ -1,6 +1,34 @@
 <?php
 
-require_once __DIR__ . '/subscription_store.php';
+require_once __DIR__ . '/../config/config.php';
+require_once __DIR__ . '/../includes/account.php';
+require_once __DIR__ . '/../includes/payments.php';
+require_once __DIR__ . '/../includes/workspace.php';
+
+function subscription_record(mysqli $conn, int $id): ?array
+{
+    return $conn->execute_query(
+        "SELECT s.*, c.name AS tier, prev.category_id AS previous_category_id, prevcat.name AS previous_tier, m.membership_no, m.user_id, CONCAT(u.f_name, ' ', u.l_name) AS member_name
+         FROM membership_subscription s JOIN members m ON m.member_id = s.member_id
+         JOIN users u ON u.user_id = m.user_id JOIN membership_category c ON c.category_id = s.category_id
+         LEFT JOIN membership_subscription prev ON prev.subscription_id = s.previous_subscription_id
+         LEFT JOIN membership_category prevcat ON prevcat.category_id = prev.category_id
+         WHERE s.subscription_id = ?",
+        [$id]
+    )->fetch_assoc() ?: null;
+}
+
+function subscription_for_account(mysqli $conn, array $account, bool $office): array
+{
+    $id = whole_number(field($_GET, 'id'), 1, PHP_INT_MAX);
+    $term = $id ? subscription_record($conn, $id) : null;
+    if (!$term || (!$office && (int)$term['user_id'] !== (int)$account['user_id'])) {
+        http_response_code(404);
+        exit('Subscription unavailable.');
+    }
+    return $term;
+}
+
 
 $account = require_account($conn, '../', [NON_MEMBER, MEMBER]);
 $term = subscription_for_account($conn, $account, false);

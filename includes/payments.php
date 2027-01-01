@@ -20,20 +20,24 @@ function start_renewal(mysqli $conn, int $userId, string $note = ''): int
 }
 
 /** Create a renewal (same tier) or upgrade (higher tier) request. */
-function start_membership_change(mysqli $conn, int $userId, int $categoryId, string $note = ''): int
+function start_membership_change(mysqli $conn, int $userId, int $categoryId, string $note = '', string $requestMode = 'standard'): int
 {
     if (mb_strlen($note) > 255) {
         throw new DomainException('Enter a note of up to 255 characters.');
     }
-    return transaction($conn, function () use ($conn, $userId, $categoryId, $note): int {
+    return transaction($conn, function () use ($conn, $userId, $categoryId, $note, $requestMode): int {
         lock_user($conn, $userId);
         $member = member_record($conn, $userId);
         $terms = membership_terms($conn, $member);
         $current = $terms['current'];
         $status = membership_status($current, settings($conn));
-        if (!$current || !in_array($status, ['Active', 'Expiring', 'Grace'], true)
+        // Same-tier renewals are allowed during Expiring and the configured Grace period.
+        // Combined renew-and-upgrade remains available only while Expiring.
+        $eligibleStatus = $requestMode === 'upgrade' ? ['Active']
+            : ($requestMode === 'renew_upgrade' ? ['Expiring'] : ['Expiring', 'Grace']);
+        if (!$current || !in_array($status, $eligibleStatus, true)
             || !$current['tier_active'] || $terms['future'] || $terms['pending'] || open_application($conn, $userId)) {
-            throw new DomainException('A renewal or upgrade is unavailable while another request is open or your membership is not eligible.');
+            throw new DomainException('This membership change is unavailable while another request is open or your membership is not eligible.');
         }
         $tier = $conn->execute_query(
             'SELECT * FROM membership_category WHERE category_id = ? AND is_active = 1 AND is_deleted = 0',
@@ -46,12 +50,21 @@ function start_membership_change(mysqli $conn, int $userId, int $categoryId, str
         if (!$sameTier && (int)$tier['tier_rank'] <= (int)$current['tier_rank']) {
             throw new DomainException('You can renew your current tier or upgrade to a higher tier only.');
         }
-        $type = $sameTier ? 'Renewal' : 'Upgrade';
+        if ($requestMode === 'renew_upgrade' && ($sameTier || $status !== 'Expiring')) {
+            throw new DomainException('Choose a higher tier to renew and upgrade your membership.');
+        }
+        if ($requestMode === 'upgrade' && $sameTier) {
+            throw new DomainException('Choose a higher tier for an active-membership upgrade.');
+        }
+        $type = $requestMode === 'renew_upgrade' ? 'Renewal' : ($sameTier ? 'Renewal' : 'Upgrade');
         $annualFee = (string)$tier['new_membership_fee'];
         $currentAnnual = (string)($current['annual_fee_snapshot'] ?? $current['new_membership_fee']);
-        $fee = $sameTier
-            ? (string)$tier['renewal_fee']
-            : (string)($tier['upgrade_fee'] ?? decimal_amount(max(0, amount_cents($annualFee) - amount_cents($currentAnnual))));
+        $upgradeFee = (string)($tier['upgrade_fee'] ?? decimal_amount(max(0, amount_cents($annualFee) - amount_cents($currentAnnual))));
+        $fee = match ($requestMode) {
+            'renew_upgrade' => decimal_amount(amount_cents((string)$tier['renewal_fee']) + amount_cents($upgradeFee)),
+            'upgrade' => $upgradeFee,
+            default => (string)$tier['renewal_fee'],
+        };
         $conn->execute_query(
             "INSERT INTO membership_subscription
                 (member_id, category_id, s_type, s_status, record_created_date, previous_subscription_id,
@@ -212,7 +225,7 @@ function activate_subscription(mysqli $conn, array $user, array $payment, int $a
     }
 
     $start = local_day();
-    if ($type === 'Renewal') {
+    if (in_array($type, ['Renewal', 'Renewal & Upgrade'], true)) {
         $start = (new DateTimeImmutable(substr($current['end_date'], 0, 10)))->modify('+1 day');
     }
     $end = $type === 'Upgrade' ? new DateTimeImmutable(substr($current['end_date'], 0, 10))

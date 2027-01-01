@@ -78,7 +78,10 @@ show_error($error);
             <input class="form-control" type="date" name="to" id="to" value="<?= h($to) ?>">
         </div>
         <?php endif; ?>
-        <div class="col-sm-auto"><button class="btn btn-success" type="submit">Apply filters</button></div>
+        <div class="col-sm-auto d-flex gap-2">
+            <button class="btn btn-success" type="submit">Apply filters</button>
+            <a class="btn btn-outline-secondary" href="<?= $directoryOnly ? '../memberships/membership_list.php' : 'reports.php' ?>">Clear</a>
+        </div>
     </form>
 </section>
 <section class="workspace-panel">

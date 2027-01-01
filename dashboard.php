@@ -61,6 +61,18 @@ if ($office) {
     if ($status === 'Non-member') {
         $status = ($terms['pending'] || $application) ? 'Pending' : $status;
     }
+    $statusLabel = [
+        'Expiring' => 'Requires Renewal',
+        'Grace' => 'Grace Period',
+        'Lapsed' => 'Membership Lapsed',
+    ][$status] ?? $status;
+    $statusTone = [
+        'Active' => 'green',
+        'Expiring' => 'warning',
+        'Grace' => 'gold',
+        'Lapsed' => 'danger',
+        'Pending' => 'blue',
+    ][$status] ?? 'green';
     $latestApplication = $activity[0] ?? null;
     $latestPayment = $conn->execute_query(
         'SELECT p.status, p.amount FROM payments p
@@ -71,7 +83,7 @@ if ($office) {
         [$userId]
     )->fetch_assoc();
     $cards = [
-        ['Membership status', $status, $term ? $term['tier'] : 'Your current membership', 'patch-check', 'green'],
+        ['Membership status', $statusLabel, $term ? $term['tier'] : 'Your current membership', 'patch-check', $statusTone],
         ['Latest application', $latestApplication['m_status'] ?? 'None yet',
             $latestApplication ? $latestApplication['request_type'] . ' · ' . $latestApplication['tier'] : 'No applications submitted', 'file-earmark-text', 'gold'],
         ['Latest payment', $latestPayment['status'] ?? 'None yet',
@@ -168,8 +180,9 @@ workspace_start('Dashboard', $account, 'dashboard.php', '', showHeading: false);
                         <span class="workspace-icon"><i class="bi bi-file-earmark-text" aria-hidden="true"></i></span>
                         <span class="dashboard-activity-main">
                             <span class="dashboard-activity-title"><?= h($office ? $row['applicant'] : $row['tier']) ?></span>
+                            <span class="dashboard-application-reference">REF: <?= h(application_reference((int)$row['application_id'])) ?></span>
                             <span class="dashboard-activity-meta">
-                                #<?= h($row['application_id']) ?> · <?= $office ? h($row['tier']) . ' · ' : '' ?><?= h($row['request_type']) ?> · <?= h(date_label($row['submitted_date'])) ?>
+                                <?= $office ? h($row['tier']) . ' · ' : '' ?><?= h($row['request_type']) ?> · Submitted <?= h(date_label($row['submitted_date'])) ?>
                             </span>
                         </span>
                         <?php state_badge($row['m_status']); ?>
@@ -208,6 +221,7 @@ workspace_start('Dashboard', $account, 'dashboard.php', '', showHeading: false);
         <section class="workspace-panel" aria-labelledby="membership-period">
             <div class="workspace-panel-heading"><h2 id="membership-period">Membership period</h2></div>
             <?php if ($term): ?>
+                <div class="dashboard-period-art" aria-hidden="true"><i class="bi bi-calendar2-check"></i><span><i class="bi bi-check-lg"></i></span></div>
                 <dl class="workspace-details">
                     <div><dt>Start date</dt><dd><?= h(date_label($term['start_date'])) ?></dd></div>
                     <div><dt>Expiry date</dt><dd><?= h(date_label($term['end_date'])) ?></dd></div>

@@ -28,7 +28,7 @@ Use your email or generated user number to sign in. Use separate browser profile
 | `membership_tier/` | `category_list.php` | Browse tiers and fees. Managers can also create, view, edit, soft-delete, and restore entries |
 | `membership_application/` | `application.php` or `review.php` | Submit, view, edit pending applications, withdraw, check evidence, approve, or reject |
 | `memberships/` | `membership_view.php` or `membership_list.php` | Create a membership by verifying an approved application’s payment, view the record, edit member details, and cancel |
-| `subscription/` | `subscription_list.php` | Create renewal requests, view periods, change pending request notes, and withdraw requests. Upgrades and reactivations start with an application |
+| `subscription/` | `subscription_create.php`, `subscription_update.php`, `subscription_delete.php`, `subscription_view.php` | Create subscription requests, update pending request notes, withdraw pending requests, and view subscription details/history. Subscription page-specific retrieval and access checks are kept in the CRUD pages; shared payment and membership rules continue to use the existing common includes. |
 | `payments/` | `payment_view.php` | Record, view, edit, or withdraw unverified payments. Staff verify payments and issue PDF documents |
 | `email__templates/` | `template_list.php` and `reminder_management.php` | Create, read, edit, soft-delete, or restore templates, run the reminder batch, and view delivery status |
 | `audit_logs/` | `audit_list.php` | Read automatic events, create or edit manager notes, and soft-delete or restore entries |
@@ -64,10 +64,8 @@ The auth pages pass PHP syntax checks with PHP 8.2.12. Oracle MySQL 8.0+ integra
 
 ## Membership renewal and upgrade workflow
 
-Members manage renewals and upgrades from `subscription/subscription_view.php`.
-The page contains the membership history and individual request/payment details.
-`subscription/subscription_list.php` remains as a compatibility redirect to the
-main membership page.
+Members manage renewals and upgrades through the four CRUD pages: `subscription_create.php`, `subscription_update.php`, `subscription_delete.php`, and `subscription_view.php`. The view page contains the subscription listing, membership history, and individual request/payment details. Shared payment and membership business rules continue to use the existing common includes; no separate subscription helper page is required.
+`subscription/subscription_view.php` provides both the subscription listing and individual record details; the former list redirect has been removed.
 
 - Choose the current tier to request a renewal, or a higher-ranked tier to
   request an upgrade. Downgrades are not offered.

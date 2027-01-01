@@ -249,7 +249,7 @@ show_error($error);
             <div class="application-progress-line" aria-hidden="true"></div>
             <div class="application-progress-step"><span>04</span><div><strong>Review &amp; submit</strong><small>Send your application</small></div></div>
         </div>
-        <form id="membership-application-form" method="post" action="<?= h($formAction) ?>" enctype="multipart/form-data">
+        <form id="membership-application-form" method="post" action="<?= h($formAction) ?>" enctype="multipart/form-data" novalidate>
             <?php csrf_input(); ?>
             <fieldset class="workspace-form-section">
                 <legend><i class="bi bi-mortarboard" aria-hidden="true"></i> Tier and qualifications</legend>
@@ -450,22 +450,66 @@ show_error($error);
 <script>
 (() => {
     const phoneInput = document.getElementById('phone');
-    phoneInput.addEventListener('input', () => {
-        phoneInput.value = phoneInput.value.replace(/\D/g, '').slice(0, 10);
-    });
     const select = document.getElementById('tier_id');
     const applicationForm = document.getElementById('membership-application-form');
     const proofInput = document.getElementById('proof');
+    if (!applicationForm || !select) return;
 
-    // Validate the complete form before allowing submission. Native HTML
-    // required/pattern/min/max rules are checked explicitly so the user always
-    // receives feedback, even if other page scripts interfere with submission.
     const qualificationDetailsInput = document.getElementById('qualification_details');
     const qualificationLevelInput = document.getElementById('qualification_level');
+    const existingEvidenceAvailable = <?= $existingEvidence ? 'true' : 'false' ?>;
+
+    // A visible summary and inline messages are used instead of relying only
+    // on browser-native validation bubbles, which can be easy to miss.
+    const validationSummary = document.createElement('div');
+    validationSummary.className = 'application-validation-summary';
+    validationSummary.setAttribute('role', 'alert');
+    validationSummary.setAttribute('aria-live', 'assertive');
+    validationSummary.hidden = true;
+    applicationForm.insertBefore(validationSummary, applicationForm.querySelector('fieldset'));
+
+    const fields = [...applicationForm.querySelectorAll('input, select, textarea')]
+        .filter(field => !['hidden', 'submit', 'button'].includes(field.type));
+    const feedbackByField = new Map();
+
+    function fieldLabel(field) {
+        return (field.labels?.[0]?.textContent || field.name || 'This field')
+            .replace(/\*/g, '').trim();
+    }
+
+    function feedbackMessage(field) {
+        if (field.validity.valueMissing) return `Please enter or select ${fieldLabel(field).toLowerCase()}.`;
+        if (field.validity.typeMismatch) return `Please enter a valid ${fieldLabel(field).toLowerCase()}.`;
+        if (field.validity.patternMismatch) return field.title || `Please enter a valid ${fieldLabel(field).toLowerCase()}.`;
+        if (field.validity.rangeUnderflow) return `The value for ${fieldLabel(field).toLowerCase()} is too low.`;
+        if (field.validity.rangeOverflow) return `The value for ${fieldLabel(field).toLowerCase()} is too high.`;
+        if (field.validity.badInput) return `Please enter a valid value for ${fieldLabel(field).toLowerCase()}.`;
+        if (field.validity.customError) return field.validationMessage;
+        return `Please check ${fieldLabel(field).toLowerCase()}.`;
+    }
+
+    fields.forEach(field => {
+        const feedback = document.createElement('div');
+        feedback.className = 'invalid-feedback application-field-feedback';
+        feedback.id = `${field.id || field.name}-validation-message`;
+        feedbackByField.set(field, feedback);
+        const anchor = field.closest('.input-group') || field;
+        anchor.insertAdjacentElement('afterend', feedback);
+        field.setAttribute('aria-describedby', [field.getAttribute('aria-describedby'), feedback.id].filter(Boolean).join(' '));
+
+        const validateOnChange = () => {
+            if (applicationForm.classList.contains('was-validated')) validateField(field);
+            if (field === proofInput && applicationForm.classList.contains('was-validated')) validateEvidence();
+        };
+        field.addEventListener('input', validateOnChange);
+        field.addEventListener('change', validateOnChange);
+        field.addEventListener('blur', () => {
+            if (field.value !== '' || field.required) validateField(field);
+        });
+    });
 
     function syncQualificationDetailsRequirement() {
-        // Level 0 represents no formal finance qualification; all other levels
-        // require the qualification/course name and institution.
+        // Level 0 represents no formal finance qualification.
         qualificationDetailsInput.required = qualificationLevelInput.value !== '' && qualificationLevelInput.value !== '0';
         qualificationDetailsInput.setCustomValidity(
             qualificationDetailsInput.required && !qualificationDetailsInput.value.trim()
@@ -474,44 +518,74 @@ show_error($error);
         );
     }
 
-    qualificationLevelInput.addEventListener('change', syncQualificationDetailsRequirement);
+    function validateField(field) {
+        const feedback = feedbackByField.get(field);
+        if (!feedback) return true;
+        const valid = field.checkValidity();
+        field.classList.toggle('is-invalid', !valid);
+        field.classList.toggle('is-valid', valid && (field.value !== '' || field.required));
+        field.setAttribute('aria-invalid', valid ? 'false' : 'true');
+        feedback.textContent = valid ? '' : feedbackMessage(field);
+        feedback.classList.toggle('d-block', !valid);
+        return valid;
+    }
+
+    function validateEvidence() {
+        const selectedTier = select.selectedOptions[0];
+        const evidenceRequired = selectedTier && selectedTier.dataset.evidenceRequired === '1';
+        const newEvidenceSelected = proofInput.files && proofInput.files.length > 0;
+        const evidenceAttached = newEvidenceSelected || existingEvidenceAvailable;
+        const feedback = feedbackByField.get(proofInput);
+        let message = '';
+
+        if (newEvidenceSelected) {
+            const file = proofInput.files[0];
+            const extensionAllowed = /\.(pdf|jpe?g|png)$/i.test(file.name);
+            if (!extensionAllowed) message = 'Please upload a PDF, JPG or PNG file.';
+            else if (file.size > 2 * 1024 * 1024) message = 'The supporting document must not exceed 2 MB.';
+        } else if (evidenceRequired && !evidenceAttached) {
+            message = `Supporting evidence is required for the ${selectedTier.textContent.trim()} membership tier.`;
+        }
+
+        proofInput.setCustomValidity(message);
+        proofInput.classList.toggle('is-invalid', Boolean(message));
+        proofInput.setAttribute('aria-invalid', message ? 'true' : 'false');
+        if (feedback) {
+            feedback.textContent = message;
+            feedback.classList.toggle('d-block', Boolean(message));
+        }
+        return !message;
+    }
+
+    if (phoneInput) {
+        phoneInput.addEventListener('input', () => {
+            phoneInput.value = phoneInput.value.replace(/\D/g, '').slice(0, 10);
+        });
+    }
+    qualificationLevelInput.addEventListener('change', () => {
+        syncQualificationDetailsRequirement();
+        if (applicationForm.classList.contains('was-validated')) validateField(qualificationDetailsInput);
+    });
     qualificationDetailsInput.addEventListener('input', syncQualificationDetailsRequirement);
     syncQualificationDetailsRequirement();
 
     applicationForm.addEventListener('submit', event => {
         syncQualificationDetailsRequirement();
-
-        // Stop empty or invalid submissions and take the user to the first
-        // field that needs attention.
-        if (!applicationForm.checkValidity()) {
+        applicationForm.classList.add('was-validated');
+        const invalidFields = fields.filter(field => !validateField(field));
+        const evidenceValid = validateEvidence();
+        if (invalidFields.length || !evidenceValid) {
             event.preventDefault();
             event.stopPropagation();
-            applicationForm.classList.add('was-validated');
-            const firstInvalid = applicationForm.querySelector(':invalid');
-            if (firstInvalid) {
-                firstInvalid.focus();
-                firstInvalid.reportValidity();
-                firstInvalid.scrollIntoView({ behavior: 'smooth', block: 'center' });
-            }
+            const count = invalidFields.length + (evidenceValid ? 0 : 1);
+            validationSummary.innerHTML = `<strong>Please review the application.</strong><span>${count} field${count === 1 ? ' needs' : 's need'} attention. Complete the highlighted fields before submitting.</span>`;
+            validationSummary.hidden = false;
+            const firstInvalid = invalidFields[0] || proofInput;
+            firstInvalid.scrollIntoView({ behavior: 'smooth', block: 'center' });
+            firstInvalid.focus({ preventScroll: true });
             return;
         }
-
-        // Give an immediate, clear alert when the selected tier requires evidence.
-        // Server-side validation in submit_application() remains the final safeguard.
-        const selectedTier = select.selectedOptions[0];
-        const evidenceRequired = selectedTier && selectedTier.dataset.evidenceRequired === '1';
-        const newEvidenceSelected = proofInput && proofInput.files && proofInput.files.length > 0;
-        // File inputs are empty on page load, even when an attachment is already saved.
-        // During editing, count the saved attachment as evidence as well.
-        const existingEvidenceAvailable = <?= $existingEvidence ? 'true' : 'false' ?>;
-        const evidenceAttached = newEvidenceSelected || existingEvidenceAvailable;
-
-        if (evidenceRequired && !evidenceAttached) {
-            event.preventDefault();
-            alert(`Supporting evidence is required for the ${selectedTier.textContent.trim()} membership tier. Please attach a PDF, JPG or PNG file (up to 2 MB) before submitting your application.`);
-            proofInput.focus();
-            proofInput.scrollIntoView({ behavior: 'smooth', block: 'center' });
-        }
+        validationSummary.hidden = true;
     });
 
     const guides = [...document.querySelectorAll('[data-application-tier]')];
